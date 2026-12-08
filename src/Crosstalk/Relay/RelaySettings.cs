@@ -6,6 +6,9 @@ public sealed class RelaySettings
     /// <summary>Log what would be relayed, send nothing. Use this for the first real streams to measure volume.</summary>
     public bool ShadowMode { get; set; } = true;
 
+    /// <summary>Ask GitHub for the newest release every few hours and show a notice on the dashboard.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     public bool RelayTwitchToYouTube { get; set; } = true;
     public bool RelayYouTubeToTwitch { get; set; } = true;
 

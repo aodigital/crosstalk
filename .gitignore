@@ -25,3 +25,6 @@ publish/
 *.DotSettings.user
 Thumbs.db
 .DS_Store
+
+# Local release builds
+dist/

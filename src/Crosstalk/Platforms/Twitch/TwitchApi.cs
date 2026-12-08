@@ -60,15 +60,21 @@ public sealed class TwitchApi
     }
 
     /// <summary>Subscribes a WebSocket EventSub session to channel.chat.message, reading as <paramref name="reader"/>.</summary>
-    public async Task SubscribeChatMessagesAsync(TwitchIdentity reader, string broadcasterId, string sessionId, CancellationToken ct)
+    public Task SubscribeChatMessagesAsync(TwitchIdentity reader, string broadcasterId, string sessionId, CancellationToken ct)
     {
         var readerId = _auth.Get(reader).AccountId ?? throw new TwitchAuthException("The reading Twitch account has no user id yet. Run the Twitch check in setup.");
-        using var req = await BuildAsync(reader, HttpMethod.Post, "/eventsub/subscriptions", ct);
+        return SubscribeAsync(reader, "channel.chat.message", "1", new { broadcaster_user_id = broadcasterId, user_id = readerId }, sessionId, ct);
+    }
+
+    /// <summary>Creates any EventSub subscription on a WebSocket session, authenticated as <paramref name="identity"/>.</summary>
+    public async Task SubscribeAsync(TwitchIdentity identity, string type, string version, object condition, string sessionId, CancellationToken ct)
+    {
+        using var req = await BuildAsync(identity, HttpMethod.Post, "/eventsub/subscriptions", ct);
         req.Content = JsonContent.Create(new
         {
-            type = "channel.chat.message",
-            version = "1",
-            condition = new { broadcaster_user_id = broadcasterId, user_id = readerId },
+            type,
+            version,
+            condition,
             transport = new { method = "websocket", session_id = sessionId },
         });
         using var res = await _http.CreateClient().SendAsync(req, ct);
@@ -77,10 +83,12 @@ public sealed class TwitchApi
         var status = (int)res.StatusCode;
         throw status switch
         {
-            401 => new TwitchAuthException("Twitch rejected the token for chat subscription. Authorize again."),
-            403 when reader == TwitchIdentity.Bot => new TwitchAuthException("Twitch refused to let the bot read this channel. The streamer must authorize Crosstalk (setup step 2) so the bot gets channel access, or make the bot a moderator."),
-            403 => new TwitchAuthException("Twitch refused the chat subscription: the account is missing the user:read:chat or user:bot permission. Authorize again."),
-            _ => new HttpRequestException($"Twitch EventSub subscription failed ({status}): {body}"),
+            401 => new TwitchAuthException($"Twitch rejected the token for the {type} subscription. Authorize again."),
+            403 when type == "channel.chat.message" && identity == TwitchIdentity.Bot => new TwitchAuthException("Twitch refused to let the bot read this channel. The streamer must authorize Crosstalk (setup step 2) so the bot gets channel access, or make the bot a moderator."),
+            403 when type.StartsWith("channel.ban") || type.StartsWith("channel.unban") => new TwitchAuthException("Twitch refused ban sync: the streamer's account needs the channel:moderate permission. Authorize the streamer again."),
+            403 => new TwitchAuthException($"Twitch refused the {type} subscription: a required permission is missing. Authorize again."),
+            409 => new TwitchAuthException($"Twitch says the {type} subscription already exists on this session."),
+            _ => new HttpRequestException($"Twitch EventSub subscription {type} failed ({status}): {body}"),
         };
     }
 

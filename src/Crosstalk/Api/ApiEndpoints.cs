@@ -1,3 +1,5 @@
+using Crosstalk.Desktop;
+using Crosstalk.Updates;
 using System.Net;
 using System.Text.Json;
 using Crosstalk.Config;
@@ -18,15 +20,19 @@ public static class ApiEndpoints
     public sealed record TwitchAppRequest(string ClientId);
     public sealed record YouTubeAppRequest(string ClientId, string ClientSecret);
     public sealed record UrlRequest(string Url);
-    public sealed record InjectRequest(Platform Platform, string Author, string Text);
+    public sealed record InjectRequest(Platform Platform, string Author, string Text, bool IsModerator = false);
+    public sealed record BlockRequest(string Name);
+    public sealed record StartupRequest(bool Enabled);
 
     public static void MapApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/status", (CredentialStore store, SettingsStore settings, QuotaMeter quota, RelayEngine relay, AppOptions opt) => Results.Ok(new
+        api.MapGet("/status", (CredentialStore store, SettingsStore settings, QuotaMeter quota, RelayEngine relay, AppOptions opt, UpdateChecker updates) => Results.Ok(new
         {
-            version = typeof(ApiEndpoints).Assembly.GetName().Version?.ToString(3) ?? "dev",
+            version = AppVersion.Current,
+            update = updates.Current,
+            startup = new { supported = StartupRegistration.IsSupported, enabled = StartupRegistration.IsEnabled() },
             baseUrl = opt.BaseUrl,
             overlayUrl = opt.BaseUrl + "/overlay.html",
             credentials = store.Status(),
@@ -175,10 +181,30 @@ public static class ApiEndpoints
         api.MapPost("/relay/inject", (InjectRequest req, RelayEngine relay, CancellationToken ct) => Try(async () =>
         {
             var author = string.IsNullOrWhiteSpace(req.Author) ? "tester" : req.Author.Trim();
-            var msg = new ChatMessage(req.Platform, Guid.NewGuid().ToString("N"), "test:" + author.ToLowerInvariant(), author, req.Text ?? "", DateTimeOffset.UtcNow);
+            var msg = new ChatMessage(req.Platform, Guid.NewGuid().ToString("N"), "test:" + author.ToLowerInvariant(), author, req.Text ?? "", DateTimeOffset.UtcNow, AuthorIsModerator: req.IsModerator);
             var outcome = await relay.HandleAsync(msg, ct);
             return Results.Ok(new { outcome });
         }));
+
+        // ---------------- Desktop / updates ----------------
+        api.MapPut("/startup", (StartupRequest req) =>
+        {
+            if (!StartupRegistration.IsSupported) return Error("Start with Windows is only available from the published Crosstalk.exe.");
+            try { StartupRegistration.Set(req.Enabled); }
+            catch (Exception ex) { return Error(ex.Message); }
+            return Results.Ok(new { supported = true, enabled = StartupRegistration.IsEnabled() });
+        });
+        api.MapPost("/update/check", async (UpdateChecker updates, CancellationToken ct) => Results.Ok(await updates.CheckAsync(ct)));
+
+        // ---------------- Blocklist ----------------
+        api.MapGet("/blocklist", (ModerationStore mod) => Results.Ok(mod.All()));
+        api.MapPost("/blocklist", (BlockRequest req, ModerationStore mod) =>
+        {
+            var name = req.Name?.Trim().TrimStart('@') ?? "";
+            if (name.Length < 2) return Error("Enter the name to block.");
+            return Results.Ok(mod.BlockName(name, "settings page"));
+        });
+        api.MapDelete("/blocklist/{idOrName}", (string idOrName, ModerationStore mod) => Results.Ok(new { removed = mod.Unblock(idOrName) }));
 
         api.MapGet("/diagnostics", (DiagnosticsReport diag) => Results.Text(diag.Build(), "text/plain; charset=utf-8"));
         api.MapPost("/diagnostics/open-folder", (DiagnosticsReport diag) => { diag.OpenLogFolder(); return Results.Ok(); });

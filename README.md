@@ -12,7 +12,7 @@ both, step by step, inside the app.
 
 ## Status
 
-Early scaffold. Working today:
+Feature-complete for a first round of real-stream testing. Working today:
 
 - Setup wizard with in-app instructions for registering a Twitch application and creating a
   Google Cloud project / YouTube Data API client, with "check" buttons for each credential.
@@ -30,13 +30,22 @@ Early scaffold. Working today:
 - Dashboard with live activity log, quota meter, live chat selection, and a test injector that
   pushes fake messages through the real pipeline.
 - OBS overlay page (transparent browser source).
+- Moderation sync: a ban or timeout on either platform puts that person on a shared blocklist so
+  they are no longer relayed to the other side (Twitch via `channel.ban`/`channel.unban` EventSub
+  events, YouTube via `userBannedEvent` in the chat stream). Moderators can also manage the list
+  from either chat with `!relayblock name`, `!relayunblock name` and `!relayblocked`, and the
+  settings page shows and edits it.
+- Runs quietly: no console window, a tray icon (open dashboard, start/stop relay, copy overlay URL,
+  start with Windows, exit), one instance per port, optional start-with-Windows entry.
+- Update notice: checks the newest GitHub release every few hours and shows a banner with a link.
+  Nothing is downloaded automatically.
+- Diagnostics: daily log files, a redacted diagnostics report, and an "open log folder" button.
 
-Not yet implemented:
+Not yet done:
 
 - Verified against live Twitch and YouTube streams (the readers are written to the documented
   protocols but have not yet been run against a real broadcast).
 - Wizard screenshots (see `src/Crosstalk/wwwroot/guides/img/README.md`).
-- Installer / single-file publish pipeline.
 
 ## Running it
 
@@ -46,15 +55,33 @@ Requires the .NET 10 SDK.
 dotnet run --project src/Crosstalk
 ```
 
-The app opens `http://127.0.0.1:4777/` in your browser. Use `--port 5000` to change the port and
-`--no-browser` to suppress the auto-open. The OBS overlay is at `/overlay.html`
-(query options: `?max=12&ttl=60`).
+The app opens `http://127.0.0.1:4777/` in your browser and sits in the notification area. Closing
+the browser tab does not stop it; use the tray icon's **Exit**. The OBS overlay is at
+`/overlay.html` (query options: `?max=12&ttl=60`).
 
-To produce a single self-contained Windows executable:
+Command-line flags:
+
+| Flag | Effect |
+|---|---|
+| `--port 5000` | Listen on another port |
+| `--no-browser` | Don't open the dashboard on start |
+| `--no-tray` | No notification-area icon |
+| `--console` | Show a console window with live logs (development and support) |
+| `--autostart` | Set by the start-with-Windows entry; shows a tray balloon instead of a browser |
+
+Launching a second copy just opens the dashboard of the one already running.
+
+### Building a release
 
 ```powershell
-dotnet publish src/Crosstalk -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
+.\scripts\publish.ps1
 ```
+
+runs the tests, publishes a single self-contained `Crosstalk.exe` (web files embedded, no
+install) and zips it into `dist\`. Pushing a tag such as `v0.2.0` makes the `Release` GitHub
+Actions workflow do the same and attach the zip to a GitHub Release, which is what the in-app
+update notice reads. Updating is: download the new zip, replace `Crosstalk.exe`. Settings,
+credentials and the blocklist live in the Windows profile, not next to the exe, so they survive.
 
 ## Where data lives
 
@@ -65,6 +92,8 @@ Everything is under `%LOCALAPPDATA%\Crosstalk\`:
 | `credentials.dat` | Client IDs, secrets and tokens, encrypted with DPAPI for the current Windows user |
 | `settings.json` | Relay behaviour, filters, quota budget, selected YouTube live chat |
 | `quota.json` | YouTube units spent today (Pacific calendar day, matching Google's reset) |
+| `moderation.json` | The shared relay blocklist (bans mirrored from either platform, manual entries) |
+| `logs\` | One log file per day, kept for seven days |
 
 Delete the folder to reset the app completely.
 
@@ -90,15 +119,20 @@ src/Crosstalk/
   Program.cs                 local web server, DI wiring, opens the browser
   Config/                    paths, port, plain settings store
   Credentials/               encrypted credential store, status view without secrets
-  Platforms/Twitch/          device-code auth, Helix client (users, send chat)
-  Platforms/YouTube/         PKCE loopback auth, Data API client (channel, broadcasts, send)
-  Relay/                     ChatMessage, settings, filter, echo suppressor, quota meter, log, engine
+  Platforms/Twitch/          device-code auth, Helix client, EventSub WebSocket client, chat + ban readers
+  Platforms/YouTube/         PKCE loopback auth, Data API client (channel, broadcasts, send), streamList reader
+  Relay/                     ChatMessage, settings, filter, echo suppressor, quota meter, blocklist, log, engine
+  Desktop/                   tray icon, start-with-Windows, single instance, console toggle
+  Updates/                   GitHub Releases update check
   Api/                       /api/* endpoints and the Google callback
-  wwwroot/                   wizard + dashboard (index.html, app.js, guides.js), overlay.html
+  wwwroot/                   wizard + dashboard (index.html, app.js, guides.js), overlay.html; embedded in the exe
+scripts/publish.ps1          local release build
+.github/workflows/           CI on push, Release on v* tags
 ```
 
 The browser UI talks only to `127.0.0.1`. The server talks only to `id.twitch.tv`,
-`api.twitch.tv`, `accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`.
+`api.twitch.tv`, `eventsub.wss.twitch.tv`, `accounts.google.com`, `oauth2.googleapis.com`,
+`www.googleapis.com` and, for the update check (which can be turned off), `api.github.com`.
 
 ## Testing with a real streamer
 

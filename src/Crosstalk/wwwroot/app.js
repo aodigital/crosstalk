@@ -307,6 +307,11 @@
   }
 
   // ---------- DASHBOARD ----------
+  function updateBanner() {
+    const u = state.update;
+    if (!u || !u.available) return '';
+    return `<div class="notice ok"><strong>Crosstalk v${esc(u.latestVersion)} is available</strong> (you are on v${esc(u.currentVersion)}). <a href="${esc(u.url)}" target="_blank" rel="noopener">Open the release page</a>, download the new Crosstalk.exe and replace the old one. Your keys, settings and blocklist are kept: they are stored in your Windows profile, not next to the exe.</div>`;
+  }
   function renderDashboard() {
     const s = state.settings, q = state.quota, r = state.relay, c = state.credentials;
     const pct = Math.min(100, Math.round((q.used / q.limit) * 100));
@@ -314,6 +319,7 @@
     main.innerHTML = `
       <h1>Dashboard</h1>
       <p class="lead">Start the relay when you go live. Keep shadow mode on for the first streams to measure volume safely.</p>
+      ${updateBanner()}
       <div class="grid-2">
         <div class="card">
           <h2>Relay</h2>
@@ -418,7 +424,7 @@
       const extra = st.state === 'Connected' ? ` · ${st.messagesReceived} msgs` : st.detail ? ` · ${esc(st.detail)}` : '';
       return `<span class="pill" title="${esc(st.detail || '')}"><span class="dot ${cls}"></span>${label} chat: ${esc(st.state)}${extra}</span>`;
     };
-    return pill('Twitch', r.twitch) + pill('YouTube', r.youTube);
+    return pill('Twitch', r.twitch) + pill('YouTube', r.youTube) + pill('Ban sync', r.twitchModeration);
   }
   function updateDashboardLive() {
     const r = state.relay;
@@ -483,6 +489,19 @@
           <label class="field"><span>Conserve below: only relay mentions of the streamer under this</span><input type="number" id="qConserve" min="0" step="50" value="${s.conserveBelow}"></label>
         </div>
         <div class="card">
+          <h2>Relay blocklist</h2>
+          <p class="small muted">People on this list are never relayed, on either platform, matched by name. Bans and timeouts on Twitch and YouTube are added automatically while the relay runs. Moderators can also type <code>!relayblock name</code>, <code>!relayunblock name</code> or <code>!relayblocked</code> in either chat.</p>
+          <div class="row"><input type="text" id="blockName" placeholder="name to block" style="max-width:240px"><button class="btn" id="blockAdd">Block</button></div>
+          <div id="blockList" class="small" style="margin-top:10px"></div>
+        </div>
+        <div class="card">
+          <h2>This computer</h2>
+          <label class="check"><input type="checkbox" id="startWithWindows" ${state.startup.enabled ? 'checked' : ''} ${state.startup.supported ? '' : 'disabled'}><span>Start Crosstalk with Windows <small>${state.startup.supported ? 'Starts hidden in the tray at sign-in. Remove it any time from Task Manager > Startup apps.' : 'Available when running the published Crosstalk.exe.'}</small></span></label>
+          <label class="check"><input type="checkbox" id="checkUpdates" ${s.checkForUpdates ? 'checked' : ''}><span>Check for updates <small>Asks GitHub for the newest release every few hours. Nothing is downloaded automatically.</small></span></label>
+          <p class="small muted">Running v${esc(state.version)}${state.update.checkedAt ? ` · last checked ${new Date(state.update.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${state.update.error ? ' (' + esc(state.update.error) + ')' : state.update.latestVersion ? ' · newest release v' + esc(state.update.latestVersion) : ''}` : ''} <button class="btn sm" id="checkNow">Check now</button></p>
+          <p class="small muted">Crosstalk lives in the notification area while it runs. Closing the browser tab does not stop it; use the tray icon's Exit.</p>
+        </div>
+        <div class="card">
           <h2>Accounts</h2>
           <p class="small">Twitch: ${c.twitch.authorized ? `<strong>${esc(c.twitch.accountName)}</strong>` : '<span class="muted">not linked</span>'}<br>Twitch bot: ${c.twitchBot.authorized ? `<strong>${esc(c.twitchBot.accountName)}</strong>` : '<span class="muted">none, posting as the streamer</span>'}<br>YouTube: ${c.youTube.authorized ? `<strong>${esc(c.youTube.accountName)}</strong>` : '<span class="muted">not linked</span>'}</p>
           <div class="row">
@@ -506,6 +525,32 @@
         toast('Settings saved', 'ok'); await refresh();
       } catch (e) { toast(e.message, 'bad'); }
     };
+    $('#startWithWindows').onchange = async e => {
+      try { const r = await api('PUT', '/startup', { enabled: e.target.checked }); state.startup = r; toast(r.enabled ? 'Crosstalk will start with Windows' : 'Removed from Windows startup', 'ok'); }
+      catch (err) { e.target.checked = !e.target.checked; toast(err.message, 'bad'); }
+    };
+    $('#checkUpdates').onchange = e => saveSettings({ checkForUpdates: e.target.checked });
+    $('#checkNow').onclick = async () => {
+      const b = $('#checkNow'); b.disabled = true; b.textContent = 'Checking…';
+      try { state.update = await api('POST', '/update/check'); toast(state.update.available ? `v${state.update.latestVersion} is available` : state.update.error ? state.update.error : 'You have the newest version', state.update.available ? 'ok' : ''); }
+      catch (err) { toast(err.message, 'bad'); }
+      render();
+    };
+    const renderBlocklist = async () => {
+      const list = await api('GET', '/blocklist');
+      const el = $('#blockList'); if (!el) return;
+      el.innerHTML = list.length === 0 ? '<span class="muted">Nobody is blocked.</span>' : list.map(e => `
+        <div class="row" style="justify-content:space-between;padding:4px 0;border-top:1px solid var(--line)">
+          <span><strong>${esc(e.displayName)}</strong> <span class="muted">· ${e.platform ? esc(e.platform) : 'all platforms'} · ${esc(e.source)}${e.until ? ` · until ${new Date(e.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</span></span>
+          <button class="btn sm" data-unblock="${esc(e.id)}">Unblock</button>
+        </div>`).join('');
+      el.querySelectorAll('[data-unblock]').forEach(b => b.onclick = async () => { await api('DELETE', '/blocklist/' + encodeURIComponent(b.dataset.unblock)); renderBlocklist(); });
+    };
+    $('#blockAdd').onclick = async () => {
+      try { await api('POST', '/blocklist', { name: $('#blockName').value }); $('#blockName').value = ''; renderBlocklist(); }
+      catch (e) { toast(e.message, 'bad'); }
+    };
+    renderBlocklist();
     $('#dropTwitch').onclick = async () => { if (confirm('Remove the saved Twitch keys and sign out?')) { await api('DELETE', '/twitch'); activeStep = null; await refresh(); } };
     const dropBot = $('#dropBot'); if (dropBot) dropBot.onclick = async () => { if (confirm('Remove the bot account? Relayed lines will post as your own account.')) { await api('DELETE', '/twitch/bot'); await refresh(); } };
     $('#dropYt').onclick = async () => { if (confirm('Remove the saved Google keys and sign out?')) { await api('DELETE', '/youtube'); activeStep = null; await refresh(); } };

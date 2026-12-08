@@ -25,10 +25,14 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
     readonly SettingsStore _settings;
     readonly CredentialStore _store;
     readonly QuotaMeter _quota;
+    readonly ModerationStore _moderation;
+    readonly RelayLog _relayLog;
     readonly ILogger<YouTubeChatSource> _log;
 
-    public YouTubeChatSource(IHttpClientFactory http, YouTubeAuth auth, SettingsStore settings, CredentialStore store, QuotaMeter quota, ILogger<YouTubeChatSource> log)
+    public YouTubeChatSource(IHttpClientFactory http, YouTubeAuth auth, SettingsStore settings, CredentialStore store, QuotaMeter quota, ModerationStore moderation, RelayLog relayLog, ILogger<YouTubeChatSource> log)
     {
+        _moderation = moderation;
+        _relayLog = relayLog;
         _http = http;
         _auth = auth;
         _settings = settings;
@@ -196,6 +200,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
 
             foreach (var item in items.EnumerateArray())
             {
+                if (TryHandleBan(item)) continue;
                 var msg = ToMessage(item);
                 if (msg is null) continue;
                 // A fresh connection replays recent history; skip anything from before we connected.
@@ -207,6 +212,24 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
             if (ended) break;
         }
         return (nextToken, ended);
+    }
+
+    /// <summary>Mirrors YouTube bans and timeouts into the blocklist. Returns true when the item was a ban event.</summary>
+    bool TryHandleBan(JsonElement item)
+    {
+        if (!item.TryGetProperty("snippet", out var snippet)) return false;
+        if (!(snippet.TryGetProperty("type", out var t) && t.GetString() == "userBannedEvent")) return false;
+        if (!snippet.TryGetProperty("userBannedDetails", out var details)) return true;
+        var banned = details.TryGetProperty("bannedUserDetails", out var b) ? b : default;
+        if (banned.ValueKind != JsonValueKind.Object) return true;
+        var channelId = banned.TryGetProperty("channelId", out var cid) ? cid.GetString() : null;
+        var name = banned.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
+        if (name.Length == 0 && channelId is null) return true;
+        var permanent = details.TryGetProperty("banType", out var bt) && bt.GetString() == "permanent";
+        TimeSpan? duration = !permanent && details.TryGetProperty("banDurationSeconds", out var secs) && secs.TryGetInt64(out var s) ? TimeSpan.FromSeconds(s) : null;
+        _moderation.Block(Platform.YouTube, channelId, name, duration, "YouTube ban");
+        _relayLog.Add("system", "YouTube", name, permanent ? "banned on YouTube; relay blocked everywhere" : $"timed out on YouTube for {(duration is { } d ? (int)d.TotalMinutes : 0)}m; relay blocked");
+        return true;
     }
 
     internal static ChatMessage? ToMessage(JsonElement item)

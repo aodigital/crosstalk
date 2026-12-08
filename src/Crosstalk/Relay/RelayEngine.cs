@@ -6,9 +6,10 @@ using Crosstalk.Platforms.YouTube;
 namespace Crosstalk.Relay;
 
 /// <summary>
-/// The relay pipeline: incoming message -> echo check -> filter -> direction -> quota budget -> send (or shadow log).
-/// Owns the two chat sources: Start runs them, Stop cancels them. The dashboard's test injector feeds
-/// <see cref="HandleAsync"/> directly and goes through the exact same path.
+/// The relay pipeline: incoming message -> echo check -> mod commands -> blocklist -> filter -> direction
+/// -> quota budget -> send (or shadow log). Owns the chat sources and the Twitch moderation listener:
+/// Start runs them, Stop cancels them. The dashboard's test injector feeds <see cref="HandleAsync"/>
+/// directly and goes through the exact same path.
 /// </summary>
 public sealed class RelayEngine : BackgroundService
 {
@@ -20,6 +21,8 @@ public sealed class RelayEngine : BackgroundService
     readonly YouTubeApi _youtube;
     readonly TwitchChatSource _twitchSource;
     readonly YouTubeChatSource _youtubeSource;
+    readonly TwitchModerationSource _twitchModeration;
+    readonly ModerationStore _moderation;
     readonly ILogger<RelayEngine> _logger;
     readonly MessageFilter _filter = new();
     readonly EchoSuppressor _echo = new();
@@ -31,7 +34,7 @@ public sealed class RelayEngine : BackgroundService
     int _relayed, _dropped, _shadowed;
 
     public RelayEngine(SettingsStore settings, CredentialStore store, QuotaMeter quota, RelayLog log, TwitchApi twitch, YouTubeApi youtube,
-        TwitchChatSource twitchSource, YouTubeChatSource youtubeSource, ILogger<RelayEngine> logger)
+        TwitchChatSource twitchSource, YouTubeChatSource youtubeSource, TwitchModerationSource twitchModeration, ModerationStore moderation, ILogger<RelayEngine> logger)
     {
         _settings = settings;
         _store = store;
@@ -41,15 +44,19 @@ public sealed class RelayEngine : BackgroundService
         _youtube = youtube;
         _twitchSource = twitchSource;
         _youtubeSource = youtubeSource;
+        _twitchModeration = twitchModeration;
+        _moderation = moderation;
         _logger = logger;
     }
 
-    public sealed record State(bool Running, DateTimeOffset? StartedAt, int Relayed, int Dropped, int Shadowed, bool SourcesImplemented, SourceStatus Twitch, SourceStatus YouTube);
+    public sealed record State(bool Running, DateTimeOffset? StartedAt, int Relayed, int Dropped, int Shadowed, bool SourcesImplemented,
+        SourceStatus Twitch, SourceStatus YouTube, SourceStatus TwitchModeration, int Blocked);
 
     public State GetState()
     {
         lock (_stateLock)
-            return new State(_runCts is not null, _startedAt, _relayed, _dropped, _shadowed, SourcesImplemented: true, _twitchSource.Status, _youtubeSource.Status);
+            return new State(_runCts is not null, _startedAt, _relayed, _dropped, _shadowed, SourcesImplemented: true,
+                _twitchSource.Status, _youtubeSource.Status, _twitchModeration.Status, _moderation.All().Count);
     }
 
     public void StartRelay()
@@ -65,7 +72,10 @@ public sealed class RelayEngine : BackgroundService
         }
         var s = _settings.Get();
         _log.Add("system", null, null, s.ShadowMode ? "Relay started in SHADOW mode: nothing will be posted." : "Relay started: messages will be posted.");
-        _runTask = Task.WhenAll(RunSourceAsync(_twitchSource, token), RunSourceAsync(_youtubeSource, token));
+        _runTask = Task.WhenAll(
+            RunSourceAsync(_twitchSource, token),
+            RunSourceAsync(_youtubeSource, token),
+            RunGuardedAsync("Twitch moderation", () => _twitchModeration.RunAsync(token)));
     }
 
     public async Task StopRelayAsync()
@@ -90,17 +100,20 @@ public sealed class RelayEngine : BackgroundService
         _log.Add("system", null, null, "Relay stopped.");
     }
 
-    async Task RunSourceAsync(IChatSource source, CancellationToken ct)
+    Task RunSourceAsync(IChatSource source, CancellationToken ct) =>
+        RunGuardedAsync($"{source.Platform} chat reader", () => source.RunAsync(HandleAsync, ct));
+
+    async Task RunGuardedAsync(string name, Func<Task> run)
     {
         try
         {
-            await source.RunAsync(HandleAsync, ct);
+            await run();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "{Platform} chat reader crashed", source.Platform);
-            _log.Add("error", source.Platform.ToString(), null, $"{source.Platform} chat reader stopped unexpectedly", ex.Message);
+            _logger.LogError(ex, "{Name} crashed", name);
+            _log.Add("error", null, null, $"{name} stopped unexpectedly", ex.Message);
         }
     }
 
@@ -120,6 +133,10 @@ public sealed class RelayEngine : BackgroundService
         }
 
         _log.Add("in", platformName, msg.AuthorName, msg.Text);
+
+        if (TryHandleModCommand(msg, out var commandResult)) return commandResult;
+
+        if (_moderation.IsBlocked(msg, out var blockReason)) return Drop(msg, blockReason);
 
         var streamerName = creds.Twitch.AccountName ?? creds.YouTube.AccountName;
         var verdict = _filter.Evaluate(msg, settings, streamerName);
@@ -173,6 +190,42 @@ public sealed class RelayEngine : BackgroundService
         catch (Exception ex) when (ex is TwitchAuthException or YouTubeAuthException or YouTubeApiException or HttpRequestException)
         {
             return Fail(msg, target, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Moderators and the streamer can manage the cross-platform blocklist from either chat:
+    /// !relayblock name, !relayunblock name, !relayblocked. Never relayed, never counted as drops.
+    /// </summary>
+    bool TryHandleModCommand(ChatMessage msg, out string result)
+    {
+        result = "";
+        var text = msg.Text.Trim();
+        if (!text.StartsWith("!relay", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!(msg.AuthorIsModerator || msg.AuthorIsBroadcaster)) return false;
+
+        var parts = text.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var cmd = parts[0].ToLowerInvariant();
+        var arg = parts.Length > 1 ? parts[1].TrimStart('@') : "";
+        switch (cmd)
+        {
+            case "!relayblock" when arg.Length > 0:
+                _moderation.BlockName(arg, $"!relayblock by {msg.AuthorName} on {msg.Platform}");
+                _log.Add("system", msg.Platform.ToString(), msg.AuthorName, $"blocked \"{arg}\" from the relay on all platforms");
+                result = $"blocked {arg}";
+                return true;
+            case "!relayunblock" when arg.Length > 0:
+                var removed = _moderation.Unblock(arg);
+                _log.Add("system", msg.Platform.ToString(), msg.AuthorName, removed > 0 ? $"unblocked \"{arg}\"" : $"\"{arg}\" was not on the blocklist");
+                result = $"unblocked {arg} ({removed})";
+                return true;
+            case "!relayblocked":
+                var names = _moderation.All().Select(e => e.DisplayName).Distinct().Take(20).ToList();
+                _log.Add("system", msg.Platform.ToString(), msg.AuthorName, names.Count == 0 ? "blocklist is empty" : $"blocklist: {string.Join(", ", names)}");
+                result = "listed";
+                return true;
+            default:
+                return false;
         }
     }
 
