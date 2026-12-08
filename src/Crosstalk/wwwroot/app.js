@@ -1,0 +1,476 @@
+/* Crosstalk UI: setup wizard, dashboard, settings. Vanilla JS, talks to /api/*. */
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const main = $('#main');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const G = window.GUIDES;
+
+  let state = null;
+  let view = localStorage.getItem('view') || 'setup';
+  let activeStep = null;
+  let logSeq = 0;
+  let es = null;
+
+  // ---------- helpers ----------
+  async function api(method, path, body) {
+    const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+    if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+    return data;
+  }
+  function toast(msg, kind = '') {
+    const t = $('#toast');
+    t.textContent = msg; t.className = 'toast ' + kind; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 4500);
+  }
+  async function refresh() {
+    state = await api('GET', '/status');
+    renderSide();
+    $('#version').textContent = 'v' + state.version;
+    render();
+  }
+  const ack = id => localStorage.getItem('ack:' + id) === '1';
+
+  // ---------- step completion ----------
+  function stepDone(step) {
+    const c = state.credentials;
+    switch (step.id) {
+      case 'twitch-app': return c.twitch.hasApp;
+      case 'twitch-auth': return c.twitch.authorized;
+      case 'twitch-check': return c.twitch.authorized && !!c.twitch.accountName;
+      case 'yt-project': case 'yt-enable': case 'yt-consent': return ack(step.id) || c.youTube.hasApp;
+      case 'yt-client': return c.youTube.hasApp;
+      case 'yt-auth': return c.youTube.authorized;
+      case 'yt-check': return c.youTube.authorized && !!c.youTube.accountName;
+    }
+    return false;
+  }
+  const allSteps = () => [...G.twitch.steps.map(s => ({ ...s, group: 'twitch' })), ...G.youtube.steps.map(s => ({ ...s, group: 'youtube' }))];
+
+  // ---------- sidebar ----------
+  function renderSide() {
+    const c = state.credentials, q = state.quota, r = state.relay;
+    const pill = (ok, warn, label) => `<span class="pill"><span class="dot ${ok ? 'ok' : warn ? 'warn' : ''}"></span>${label}</span>`;
+    $('#sideStatus').innerHTML =
+      pill(c.twitch.authorized, c.twitch.hasApp, c.twitch.authorized ? `Twitch: ${esc(c.twitch.accountName || 'linked')}` : 'Twitch: not linked') +
+      pill(c.youTube.authorized, c.youTube.hasApp, c.youTube.authorized ? `YouTube: ${esc(c.youTube.accountName || 'linked')}` : 'YouTube: not linked') +
+      pill(r.running && !state.settings.shadowMode, r.running, r.running ? (state.settings.shadowMode ? 'Relay: shadow mode' : 'Relay: live') : 'Relay: stopped') +
+      pill(q.mode === 'Normal', q.mode === 'Conserve', `YT quota: ${q.remaining.toLocaleString()} left`);
+    document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  }
+  $('#nav').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    view = b.dataset.view; localStorage.setItem('view', view); render();
+  });
+
+  // ---------- render dispatcher ----------
+  function render() {
+    renderSide();
+    if (view === 'setup') renderSetup();
+    else if (view === 'dashboard') renderDashboard();
+    else renderSettings();
+  }
+
+  // ---------- SETUP WIZARD ----------
+  function renderSetup() {
+    const steps = allSteps();
+    if (activeStep === null) {
+      const firstOpen = steps.findIndex(s => !stepDone(s));
+      activeStep = firstOpen === -1 ? steps.length : firstOpen;
+    }
+    if (activeStep > steps.length) activeStep = steps.length;
+    const step = steps[activeStep];
+
+    const list = ['twitch', 'youtube'].map(g => {
+      const grp = G[g];
+      const groupSteps = steps.map((s, i) => ({ s, i })).filter(x => x.s.group === g);
+      const done = groupSteps.every(x => stepDone(x.s));
+      return `<div class="group">${esc(grp.label)} <span class="badge">${done ? 'done' : esc(grp.estimate)}</span></div>` +
+        groupSteps.map(({ s, i }) => `
+          <button class="step-btn ${i === activeStep ? 'active' : ''}" data-step="${i}">
+            <span class="step-num ${stepDone(s) ? 'done' : ''}">${stepDone(s) ? '✓' : i + 1}</span>
+            <span><div class="t">${esc(s.title)}</div><div class="d">${esc(s.time)}</div></span>
+          </button>`).join('');
+    }).join('');
+
+    const allDone = steps.every(stepDone);
+    main.innerHTML = `
+      <h1>Setup</h1>
+      <p class="lead">Crosstalk uses <strong>your own</strong> Twitch application and <strong>your own</strong> Google Cloud project, so you control the access and the quota, and nothing depends on anyone else's servers. Each step below explains exactly what to click.</p>
+      <div class="wizard">
+        <div class="steps">${list}
+          <div class="group">Finish</div>
+          <button class="step-btn ${activeStep === steps.length ? 'active' : ''}" data-step="${steps.length}">
+            <span class="step-num ${allDone ? 'done' : ''}">${allDone ? '✓' : '★'}</span>
+            <span><div class="t">All set</div><div class="d">what happens next</div></span>
+          </button>
+        </div>
+        <div class="guide" id="guide"></div>
+      </div>`;
+    main.querySelectorAll('.step-btn').forEach(b => b.addEventListener('click', () => { activeStep = +b.dataset.step; renderSetup(); }));
+
+    if (!step) return renderFinish(steps);
+    renderGuide(step, steps);
+  }
+
+  function renderGuide(step, steps) {
+    const g = $('#guide');
+    const idx = steps.indexOf(step);
+    const img = step.image ? `<div class="img"><img src="guides/img/${step.image}" alt="" onerror="this.parentNode.innerHTML='Screenshot coming soon: ${esc(step.image)}'"></div>` : '';
+    g.innerHTML = `
+      <header><h2>${esc(step.title)}</h2><span class="time">${esc(step.time)}</span></header>
+      <p class="muted">${step.intro}</p>
+      <div class="links">${step.links.map(l => `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)} ↗</a>`).join('')}</div>
+      <ol>${step.steps.map(s => `<li>${s}</li>`).join('')}</ol>
+      ${img}
+      <div class="action" id="action"></div>
+      <div class="verified"><span>Instructions last verified ${esc(G.verified)}.</span><a href="${esc(G.reportUrl)}" target="_blank" rel="noopener">Out of date? Tell us</a></div>
+      <div class="wizard-nav">
+        <button class="btn" id="prev" ${idx === 0 ? 'disabled' : ''}>← Back</button>
+        <button class="btn primary" id="next">${idx === steps.length - 1 ? 'Finish →' : 'Next →'}</button>
+      </div>`;
+    $('#prev').onclick = () => { activeStep = Math.max(0, idx - 1); renderSetup(); };
+    $('#next').onclick = () => { activeStep = idx + 1; renderSetup(); };
+    renderForm(step);
+  }
+
+  function renderForm(step) {
+    const a = $('#action');
+    const c = state.credentials;
+    switch (step.form) {
+      case 'ack': {
+        const done = stepDone(step);
+        a.innerHTML = `<div class="row"><button class="btn ${done ? '' : 'primary'}" id="ack">${done ? '✓ Marked as done' : 'I have done this'}</button>
+          <span class="muted small">Crosstalk cannot see inside your Google project, so this just tracks your progress. The check in step 6 is what proves it worked.</span></div>`;
+        $('#ack').onclick = () => { localStorage.setItem('ack:' + step.id, '1'); activeStep++; renderSetup(); };
+        break;
+      }
+      case 'twitchApp': {
+        a.innerHTML = `
+          <label class="field"><span>Twitch Client ID ${c.twitch.hasApp ? `<em>(saved: ${esc(c.twitch.clientIdHint)})</em>` : ''}</span>
+            <input type="text" id="clientId" placeholder="e.g. abcd1234efgh5678ijkl9012mnop3456" autocomplete="off" spellcheck="false"></label>
+          <div class="row"><button class="btn primary" id="save">Save</button><span class="muted small">Changing the Client ID signs Twitch out so you can authorize the new application.</span></div>
+          <div class="result" id="res"></div>`;
+        $('#save').onclick = async () => {
+          try { await api('POST', '/twitch/app', { clientId: $('#clientId').value }); toast('Twitch Client ID saved', 'ok'); await refresh(); activeStep++; renderSetup(); }
+          catch (e) { $('#res').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+        };
+        break;
+      }
+      case 'twitchAuth': {
+        if (!c.twitch.hasApp) { a.innerHTML = `<div class="notice warn">Save your Twitch Client ID in the previous step first.</div>`; break; }
+        a.innerHTML = `
+          ${c.twitch.authorized ? `<div class="notice ok">Twitch is authorized${c.twitch.accountName ? ` as <strong>${esc(c.twitch.accountName)}</strong>` : ''}. You can authorize again to switch accounts.</div>` : ''}
+          <div class="row"><button class="btn primary" id="start">${c.twitch.authorized ? 'Authorize again' : 'Start'}</button></div>
+          <div class="result" id="res"></div>`;
+        $('#start').onclick = async () => {
+          const res = $('#res');
+          try {
+            const d = await api('POST', '/twitch/auth/start');
+            res.innerHTML = `<p>Enter this code at <a href="${esc(d.verificationUri)}" target="_blank" rel="noopener">${esc(d.verificationUri)}</a>:</p>
+              <div class="row"><span class="code-big" id="code">${esc(d.userCode)}</span><button class="btn sm" id="copy">Copy</button></div>
+              <p class="muted small" id="wait">Waiting for you to approve it on Twitch…</p>`;
+            $('#copy').onclick = () => navigator.clipboard.writeText(d.userCode).then(() => toast('Code copied'));
+            window.open(d.verificationUri, '_blank', 'noopener');
+            const interval = Math.max(d.interval || 5, 3) * 1000;
+            const poll = async () => {
+              if (!document.body.contains(res)) return;
+              try {
+                const p = await api('POST', '/twitch/auth/poll');
+                if (p.status === 'pending') return setTimeout(poll, interval);
+                if (p.status === 'complete') { toast(`Twitch authorized as ${p.accountName || 'you'}`, 'ok'); await refresh(); activeStep++; renderSetup(); return; }
+                res.innerHTML = `<div class="notice bad">${esc(p.message || 'Authorization failed.')}</div>`;
+              } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+            };
+            setTimeout(poll, interval);
+          } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+        };
+        break;
+      }
+      case 'twitchTest': {
+        if (!c.twitch.authorized) { a.innerHTML = `<div class="notice warn">Authorize Twitch in the previous step first.</div>`; break; }
+        a.innerHTML = `<div class="row"><button class="btn primary" id="check">Check</button></div><div class="result" id="res"></div>`;
+        $('#check').onclick = async () => {
+          const res = $('#res'); res.innerHTML = '<p class="muted">Asking Twitch…</p>';
+          try {
+            const r = await api('POST', '/twitch/test');
+            res.innerHTML = r.ok
+              ? `<div class="notice ok">Signed in as <strong>${esc(r.displayName)}</strong> (<code>${esc(r.login)}</code>). All ${r.scopes.length} permissions present.</div>`
+              : `<div class="notice warn">Signed in as <strong>${esc(r.displayName)}</strong>, but these permissions are missing: <code>${r.missingScopes.map(esc).join('</code> <code>')}</code>. Go back a step and authorize again.</div>`;
+            await refresh();
+          } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+        };
+        break;
+      }
+      case 'youtubeApp': {
+        a.innerHTML = `
+          <label class="field"><span>Google Client ID ${c.youTube.hasApp ? `<em>(saved: ${esc(c.youTube.clientIdHint)})</em>` : ''}</span>
+            <input type="text" id="clientId" placeholder="1234567890-abc123.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span>Google Client secret</span>
+            <input type="password" id="clientSecret" placeholder="GOCSPX-…" autocomplete="off"></label>
+          <div class="row"><button class="btn primary" id="save">Save</button><span class="muted small">Stored encrypted on this computer. Never sent anywhere except to Google.</span></div>
+          <div class="result" id="res"></div>`;
+        $('#save').onclick = async () => {
+          try { await api('POST', '/youtube/app', { clientId: $('#clientId').value, clientSecret: $('#clientSecret').value }); toast('Google client saved', 'ok'); await refresh(); activeStep++; renderSetup(); }
+          catch (e) { $('#res').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+        };
+        break;
+      }
+      case 'youtubeAuth': {
+        if (!c.youTube.hasApp) { a.innerHTML = `<div class="notice warn">Save your Google Client ID and secret in the previous step first.</div>`; break; }
+        a.innerHTML = `
+          ${c.youTube.authorized ? `<div class="notice ok">YouTube is authorized${c.youTube.accountName ? ` as <strong>${esc(c.youTube.accountName)}</strong>` : ''}. Sign in again to switch channels.</div>` : ''}
+          <div class="row"><button class="btn primary" id="start">Sign in with Google</button></div>
+          <div class="result" id="res"></div>`;
+        $('#start').onclick = async () => {
+          const res = $('#res');
+          try {
+            const d = await api('POST', '/youtube/auth/start');
+            window.open(d.url, '_blank', 'noopener');
+            res.innerHTML = `<p class="muted small">A Google sign-in tab has opened. If it did not, <a href="${esc(d.url)}" target="_blank" rel="noopener">open it here</a>. Waiting for you to finish…</p>`;
+            const before = JSON.stringify([c.youTube.authorized, c.youTube.accountName]);
+            const started = Date.now();
+            const poll = async () => {
+              if (!document.body.contains(res)) return;
+              const s = await api('GET', '/status');
+              const now = JSON.stringify([s.credentials.youTube.authorized, s.credentials.youTube.accountName]);
+              if (s.credentials.youTube.authorized && now !== before) { toast(`YouTube authorized as ${s.credentials.youTube.accountName || 'your channel'}`, 'ok'); await refresh(); activeStep++; renderSetup(); return; }
+              if (Date.now() - started < 10 * 60 * 1000) setTimeout(poll, 2000);
+              else res.innerHTML = `<div class="notice warn">Still waiting. If the Google tab showed an error, it is written on that tab. Click Sign in to try again.</div>`;
+            };
+            setTimeout(poll, 2000);
+          } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+        };
+        break;
+      }
+      case 'youtubeTest': {
+        if (!c.youTube.authorized) { a.innerHTML = `<div class="notice warn">Sign in with Google in the previous step first.</div>`; break; }
+        a.innerHTML = `<div class="row"><button class="btn primary" id="check">Check</button></div><div class="result" id="res"></div>`;
+        $('#check').onclick = async () => {
+          const res = $('#res'); res.innerHTML = '<p class="muted">Asking YouTube…</p>';
+          try {
+            const r = await api('POST', '/youtube/test');
+            res.innerHTML = `<div class="notice ok">Connected to channel <strong>${esc(r.channelTitle)}</strong>. That check cost ${r.unitsSpent} quota unit.</div>`;
+            await refresh();
+          } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+        };
+        break;
+      }
+    }
+  }
+
+  function renderFinish(steps) {
+    const c = state.credentials;
+    const allDone = steps.every(stepDone);
+    $('#guide').innerHTML = `
+      <header><h2>${allDone ? 'All set' : 'Almost there'}</h2></header>
+      ${allDone ? `<div class="notice ok">Twitch (<strong>${esc(c.twitch.accountName)}</strong>) and YouTube (<strong>${esc(c.youTube.accountName)}</strong>) are both connected.</div>`
+                : `<div class="notice warn">Some steps are not finished yet. Use the list on the left to go back to them.</div>`}
+      <h2 style="margin-top:18px">What happens next</h2>
+      <ol>
+        <li><strong>Add the overlay to OBS.</strong> Add a Browser Source with the URL <code>${esc(state.overlayUrl)}</code>, about 420 × 700. It shows both chats merged.</li>
+        <li><strong>When you go live,</strong> open the Dashboard and point Crosstalk at your YouTube live chat (paste the stream URL; it costs 1 quota unit).</li>
+        <li><strong>Run the first stream or two in shadow mode.</strong> Crosstalk logs what it <em>would</em> relay without posting anything, so you can see real volume against your quota before anything goes public.</li>
+        <li><strong>Tell your mods</strong> a relay account will be posting with a <code>[Twitch]</code> / <code>[YT]</code> prefix, so nobody bans it.</li>
+        <li><strong>Turn shadow mode off</strong> on the Dashboard when you are ready. YouTube → Twitch is free; Twitch → YouTube is metered and shows on the quota meter.</li>
+      </ol>
+      <div class="wizard-nav"><button class="btn" id="prev">← Back</button><button class="btn primary" id="dash">Go to Dashboard →</button></div>`;
+    $('#prev').onclick = () => { activeStep = steps.length - 1; renderSetup(); };
+    $('#dash').onclick = () => { view = 'dashboard'; localStorage.setItem('view', view); render(); };
+  }
+
+  // ---------- DASHBOARD ----------
+  function renderDashboard() {
+    const s = state.settings, q = state.quota, r = state.relay, c = state.credentials;
+    const pct = Math.min(100, Math.round((q.used / q.limit) * 100));
+    const resetLocal = new Date(q.resetsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    main.innerHTML = `
+      <h1>Dashboard</h1>
+      <p class="lead">Start the relay when you go live. Keep shadow mode on for the first streams to measure volume safely.</p>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Relay</h2>
+          <div class="row" style="margin-bottom:12px">
+            <button class="btn ${r.running ? '' : 'primary'}" id="toggleRelay">${r.running ? 'Stop relay' : 'Start relay'}</button>
+            <label class="toggle"><input type="checkbox" id="shadow" ${s.shadowMode ? 'checked' : ''}> Shadow mode <span class="muted small">(log only, post nothing)</span></label>
+          </div>
+          <div class="side-status" style="margin-bottom:12px" id="sources">${sourcePills(r)}</div>
+          <label class="check"><input type="checkbox" id="t2y" ${s.relayTwitchToYouTube ? 'checked' : ''}><span>Twitch → YouTube <small>Costs 20 quota units per message.</small></span></label>
+          <label class="check"><input type="checkbox" id="y2t" ${s.relayYouTubeToTwitch ? 'checked' : ''}><span>YouTube → Twitch <small>Free.</small></span></label>
+          <div class="row" style="margin-top:12px">
+            <div class="stat"><div class="v" id="statRelayed">${r.relayed}</div><div class="l">relayed</div></div>
+            <div class="stat"><div class="v" id="statShadowed">${r.shadowed}</div><div class="l">shadowed</div></div>
+            <div class="stat"><div class="v" id="statDropped">${r.dropped}</div><div class="l">dropped</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>YouTube quota today</h2>
+          <div class="meter ${q.mode.toLowerCase()}"><div style="width:${pct}%"></div></div>
+          <div class="row" style="justify-content:space-between">
+            <span><strong>${q.used.toLocaleString()}</strong> of ${q.limit.toLocaleString()} units used</span>
+            <span class="muted small">resets ${esc(resetLocal)} (midnight Pacific)</span>
+          </div>
+          <p class="small muted" style="margin:10px 0 0">Mode: <strong>${esc(q.mode)}</strong>. ${q.mode === 'Normal' ? `Roughly ${Math.floor(Math.max(0, q.remaining - q.reserve) / 20)} more messages can be posted to YouTube today.` : q.mode === 'Conserve' ? 'Only messages that mention the streamer are relayed to YouTube.' : 'Nothing more will be posted to YouTube today; reads keep working.'}</p>
+        </div>
+        <div class="card">
+          <h2>YouTube live chat</h2>
+          ${s.youTubeLiveChatId ? `<div class="notice ok">Relaying to <strong>${esc(s.youTubeVideoTitle || s.youTubeVideoId)}</strong> <button class="btn sm" id="clearChat" style="margin-left:8px">Clear</button></div>` : `<div class="notice">No live chat selected. Pick one once the YouTube stream is live.</div>`}
+          <label class="field"><span>Paste the YouTube stream URL (1 unit)</span><input type="text" id="ytUrl" placeholder="https://www.youtube.com/watch?v=…" ${c.youTube.authorized ? '' : 'disabled'}></label>
+          <div class="row">
+            <button class="btn primary" id="fromUrl" ${c.youTube.authorized ? '' : 'disabled'}>Use this stream</button>
+            <button class="btn" id="detect" ${c.youTube.authorized ? '' : 'disabled'} title="Asks YouTube for your active broadcast. Costs 50 units.">Auto-detect (50 units)</button>
+          </div>
+          <div class="result" id="chatRes"></div>
+        </div>
+        <div class="card">
+          <h2>Overlay for OBS</h2>
+          <p class="small muted">Add a Browser Source in OBS with this URL. Suggested size 420 × 700. Options: <code>?max=12</code> lines, <code>&amp;ttl=60</code> seconds before a line fades (0 = never).</p>
+          <div class="row"><input type="text" readonly value="${esc(state.overlayUrl)}" id="ovl"><button class="btn sm" id="copyOvl">Copy</button><a class="btn sm" href="${esc(state.overlayUrl)}" target="_blank" rel="noopener">Preview</a></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Test injector</h2>
+        <p class="small muted">Pushes a fake message through the real pipeline: echo check, filters, direction, quota, then send or shadow-log. Safe while shadow mode is on.</p>
+        <div class="row">
+          <select id="injPlatform" class="btn"><option value="Twitch">from Twitch</option><option value="YouTube">from YouTube</option></select>
+          <input type="text" id="injAuthor" placeholder="author" style="max-width:160px" value="tester">
+          <input type="text" id="injText" placeholder="message text" style="flex:1" value="hello from the other side">
+          <button class="btn primary" id="inject">Send</button>
+        </div>
+        <div class="result" id="injRes"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between"><h2 style="margin:0">Activity</h2><button class="btn sm" id="clearLog">Clear view</button></div>
+        <div class="log" id="log"></div>
+      </div>`;
+
+    $('#toggleRelay').onclick = async () => { await api('POST', r.running ? '/relay/stop' : '/relay/start'); await refresh(); };
+    $('#shadow').onchange = async e => { await saveSettings({ shadowMode: e.target.checked }); toast(e.target.checked ? 'Shadow mode on: nothing will be posted' : 'Shadow mode OFF: messages will be posted', e.target.checked ? 'ok' : 'bad'); };
+    $('#t2y').onchange = e => saveSettings({ relayTwitchToYouTube: e.target.checked });
+    $('#y2t').onchange = e => saveSettings({ relayYouTubeToTwitch: e.target.checked });
+    $('#copyOvl').onclick = () => navigator.clipboard.writeText(state.overlayUrl).then(() => toast('Overlay URL copied'));
+    const clearChat = $('#clearChat'); if (clearChat) clearChat.onclick = async () => { await api('DELETE', '/youtube/livechat'); await refresh(); };
+    $('#fromUrl').onclick = async () => {
+      const res = $('#chatRes');
+      try { const d = await api('POST', '/youtube/livechat/from-url', { url: $('#ytUrl').value }); toast(`Relaying to "${d.title}"`, 'ok'); await refresh(); }
+      catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+    };
+    $('#detect').onclick = async () => {
+      if (!confirm('Auto-detect asks YouTube for your active broadcast and costs 50 quota units (about 2.5 relayed messages). Continue?')) return;
+      const res = $('#chatRes');
+      try { const d = await api('POST', '/youtube/livechat/detect'); toast(`Relaying to "${d.title}"`, 'ok'); await refresh(); }
+      catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+    };
+    $('#inject').onclick = async () => {
+      const res = $('#injRes');
+      try { const d = await api('POST', '/relay/inject', { platform: $('#injPlatform').value, author: $('#injAuthor').value, text: $('#injText').value }); res.innerHTML = `<div class="notice">Outcome: <strong>${esc(d.outcome)}</strong></div>`; state = await api('GET', '/status'); renderSide(); }
+      catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+    };
+    $('#clearLog').onclick = () => { $('#log').innerHTML = ''; };
+    loadLog();
+  }
+
+  function sourcePills(r) {
+    const pill = (label, st) => {
+      const cls = st.state === 'Connected' ? 'ok' : (st.state === 'Connecting' || st.state === 'Reconnecting' || st.state === 'Idle') ? 'warn' : (st.state === 'Stopped' ? '' : 'bad');
+      const extra = st.state === 'Connected' ? ` · ${st.messagesReceived} msgs` : st.detail ? ` · ${esc(st.detail)}` : '';
+      return `<span class="pill" title="${esc(st.detail || '')}"><span class="dot ${cls}"></span>${label} chat: ${esc(st.state)}${extra}</span>`;
+    };
+    return pill('Twitch', r.twitch) + pill('YouTube', r.youTube);
+  }
+  function updateDashboardLive() {
+    const r = state.relay;
+    const src = $('#sources'); if (src) src.innerHTML = sourcePills(r);
+    const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    set('#statRelayed', r.relayed); set('#statShadowed', r.shadowed); set('#statDropped', r.dropped);
+  }
+
+  async function saveSettings(patch) {
+    const next = { ...state.settings, ...patch };
+    state.settings = await api('PUT', '/settings', next);
+    renderSide();
+  }
+
+  function appendLog(e) {
+    const log = $('#log'); if (!log) return;
+    const ts = new Date(e.at).toLocaleTimeString([], { hour12: false });
+    const el = document.createElement('div'); el.className = 'e';
+    el.innerHTML = `<span class="ts">${ts}</span><span class="k ${esc(e.kind)}">${esc(e.kind)}</span><span>${e.platform ? `<span class="tag ${esc(e.platform)}">${e.platform === 'YouTube' ? 'YT' : 'TW'}</span>` : ''}${e.author ? `<strong>${esc(e.author)}</strong>: ` : ''}${esc(e.text)}${e.detail ? ` <span class="detail">— ${esc(e.detail)}</span>` : ''}</span>`;
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+    log.appendChild(el);
+    while (log.children.length > 400) log.removeChild(log.firstChild);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+    logSeq = Math.max(logSeq, e.seq);
+  }
+  async function loadLog() {
+    const entries = await api('GET', '/log?after=0');
+    entries.forEach(appendLog);
+    const log = $('#log'); if (log) log.scrollTop = log.scrollHeight;
+  }
+  function connectEvents() {
+    if (es) es.close();
+    es = new EventSource('/api/events');
+    es.onmessage = ev => { try { const e = JSON.parse(ev.data); if (e.seq > logSeq) appendLog(e); } catch {} };
+    es.onerror = () => { es.close(); setTimeout(connectEvents, 3000); };
+  }
+
+  // ---------- SETTINGS ----------
+  function renderSettings() {
+    const s = state.settings, c = state.credentials;
+    main.innerHTML = `
+      <h1>Settings</h1>
+      <p class="lead">Filtering keeps noise off the other platform and keeps YouTube quota for messages that matter.</p>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Message format</h2>
+          <label class="field"><span>Template. Placeholders: <code>{platform}</code> <code>{author}</code> <code>{text}</code></span><input type="text" id="format" value="${esc(s.format)}"></label>
+          <label class="field"><span>Maximum relayed length (YouTube allows 200)</span><input type="number" id="maxLen" min="20" max="500" value="${s.maxMessageLength}"></label>
+        </div>
+        <div class="card">
+          <h2>Filters</h2>
+          <label class="check"><input type="checkbox" id="dropCommands" ${s.dropCommands ? 'checked' : ''}><span>Drop commands <small>Lines starting with ! or /</small></span></label>
+          <label class="check"><input type="checkbox" id="dropEmote" ${s.dropEmoteOnly ? 'checked' : ''}><span>Drop emote-only lines <small>No letters or digits</small></span></label>
+          <label class="check"><input type="checkbox" id="dropDup" ${s.dropDuplicates ? 'checked' : ''}><span>Drop repeats <small>Same author, same text within the window</small></span></label>
+          <label class="field"><span>Repeat window (seconds)</span><input type="number" id="dupWin" min="0" max="600" value="${s.duplicateWindowSeconds}"></label>
+          <label class="field"><span>Ignored authors (one per line, other bots usually)</span><textarea id="ignored" rows="5">${esc(s.ignoredAuthors.join('\n'))}</textarea></label>
+        </div>
+        <div class="card">
+          <h2>YouTube quota budget</h2>
+          <label class="field"><span>Daily limit on your Google project (default 10,000; raise only if Google granted more)</span><input type="number" id="qLimit" min="1000" step="100" value="${s.quotaLimit}"></label>
+          <label class="field"><span>Reserve: never spend below this</span><input type="number" id="qReserve" min="0" step="50" value="${s.quotaReserve}"></label>
+          <label class="field"><span>Conserve below: only relay mentions of the streamer under this</span><input type="number" id="qConserve" min="0" step="50" value="${s.conserveBelow}"></label>
+        </div>
+        <div class="card">
+          <h2>Accounts</h2>
+          <p class="small">Twitch: ${c.twitch.authorized ? `<strong>${esc(c.twitch.accountName)}</strong>` : '<span class="muted">not linked</span>'}<br>YouTube: ${c.youTube.authorized ? `<strong>${esc(c.youTube.accountName)}</strong>` : '<span class="muted">not linked</span>'}</p>
+          <div class="row">
+            <button class="btn danger sm" id="dropTwitch">Disconnect Twitch</button>
+            <button class="btn danger sm" id="dropYt">Disconnect YouTube</button>
+            <button class="btn sm" id="resetQuota" title="Only if you know the counter is wrong, e.g. after Google granted a quota increase mid-day.">Reset quota counter</button>
+          </div>
+          <p class="small muted" style="margin-top:10px">Disconnecting removes the saved keys and tokens from this computer. It does not delete your Twitch application or Google project; revoke access on those sites too if you want it gone everywhere.</p>
+        </div>
+      </div>
+      <div class="row"><button class="btn primary" id="save">Save settings</button><span id="saved" class="muted small"></span></div>`;
+    $('#save').onclick = async () => {
+      try {
+        await saveSettings({
+          format: $('#format').value, maxMessageLength: +$('#maxLen').value,
+          dropCommands: $('#dropCommands').checked, dropEmoteOnly: $('#dropEmote').checked, dropDuplicates: $('#dropDup').checked,
+          duplicateWindowSeconds: +$('#dupWin').value, ignoredAuthors: $('#ignored').value.split('\n').map(x => x.trim()).filter(Boolean),
+          quotaLimit: +$('#qLimit').value, quotaReserve: +$('#qReserve').value, conserveBelow: +$('#qConserve').value,
+        });
+        toast('Settings saved', 'ok'); await refresh();
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+    $('#dropTwitch').onclick = async () => { if (confirm('Remove the saved Twitch keys and sign out?')) { await api('DELETE', '/twitch'); activeStep = null; await refresh(); } };
+    $('#dropYt').onclick = async () => { if (confirm('Remove the saved Google keys and sign out?')) { await api('DELETE', '/youtube'); activeStep = null; await refresh(); } };
+    $('#resetQuota').onclick = async () => { if (confirm('Reset today\'s YouTube quota counter to zero? Only do this if it is wrong.')) { await api('POST', '/quota/reset'); await refresh(); } };
+  }
+
+  // ---------- boot ----------
+  refresh().then(connectEvents).catch(e => { main.innerHTML = `<div class="notice bad">Could not reach Crosstalk: ${esc(e.message)}</div>`; });
+  setInterval(() => { if (view === 'dashboard') api('GET', '/status').then(s => { state = s; renderSide(); updateDashboardLive(); }).catch(() => {}); }, 3000);
+})();

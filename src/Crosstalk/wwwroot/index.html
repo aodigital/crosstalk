@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crosstalk</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <span class="brand-mark">⇄</span>
+      <span>Crosstalk</span>
+    </div>
+    <nav id="nav">
+      <button data-view="setup">Setup</button>
+      <button data-view="dashboard">Dashboard</button>
+      <button data-view="settings">Settings</button>
+    </nav>
+    <div class="side-status" id="sideStatus"></div>
+    <div class="side-foot">
+      <div>Your credentials, your quota, your machine.</div>
+      <div id="version"></div>
+    </div>
+  </aside>
+  <main id="main" class="main"></main>
+  <div id="toast" class="toast" hidden></div>
+  <script src="guides.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

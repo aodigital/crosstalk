@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Crosstalk overlay</title>
+  <style>
+    /* Transparent background so OBS can composite it. Add as a Browser Source: width 420, height 700. */
+    html, body { margin: 0; background: transparent; overflow: hidden; height: 100%; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.9), 0 0 6px rgba(0,0,0,0.6); }
+    #chat { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 10px 12px; }
+    .m { font-size: 20px; line-height: 1.35; animation: in 0.25s ease-out; word-wrap: break-word; }
+    .m .badge { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 6px; border-radius: 5px; margin-right: 8px; vertical-align: 2px; text-shadow: none; }
+    .m .badge.Twitch { background: #9146ff; } .m .badge.YouTube { background: #ff0033; }
+    .m .a { font-weight: 700; margin-right: 6px; }
+    .m.fade { opacity: 0; transition: opacity 1s; }
+    @keyframes in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+  </style>
+</head>
+<body>
+  <div id="chat"></div>
+  <script>
+    // Shows incoming chat from both platforms as one merged feed. Reads the same event stream as the dashboard.
+    const params = new URLSearchParams(location.search);
+    const MAX = parseInt(params.get('max') || '12', 10);
+    const TTL = parseInt(params.get('ttl') || '60', 10) * 1000; // 0 = never fade
+    const chat = document.getElementById('chat');
+
+    function add(e) {
+      if (e.kind !== 'in') return;
+      const el = document.createElement('div');
+      el.className = 'm';
+      el.innerHTML = `<span class="badge ${e.platform}">${e.platform === 'YouTube' ? 'YT' : 'TW'}</span><span class="a"></span><span class="t"></span>`;
+      el.querySelector('.a').textContent = e.author || '';
+      el.querySelector('.t').textContent = e.text;
+      chat.appendChild(el);
+      while (chat.children.length > MAX) chat.removeChild(chat.firstChild);
+      if (TTL > 0) setTimeout(() => { el.classList.add('fade'); setTimeout(() => el.remove(), 1100); }, TTL);
+    }
+
+    function connect() {
+      const es = new EventSource('/api/events');
+      es.onmessage = ev => { try { add(JSON.parse(ev.data)); } catch {} };
+      es.onerror = () => { es.close(); setTimeout(connect, 2000); };
+    }
+    connect();
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Refuse commits that stage secret files or GitHub tokens.
+blocked=0
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+  case "$f" in
+    github|github.*|*.token|*.pat|.env|.env.*|credentials.json)
+      echo "pre-commit: refusing to commit secret file '$f'"; blocked=1;;
+  esac
+  if git show ":$f" 2>/dev/null | grep -qE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}'; then
+    echo "pre-commit: '$f' contains what looks like a GitHub token"; blocked=1
+  fi
+done
+exit $blocked

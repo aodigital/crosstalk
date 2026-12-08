@@ -1,0 +1,27 @@
+# ---- Secrets: never commit these ----
+github
+github.*
+*.token
+*.pat
+.env
+.env.*
+appsettings.*.local.json
+credentials.json
+data/
+
+# ---- .NET ----
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.swp
+TestResults/
+publish/
+
+# ---- Editors / OS ----
+.idea/
+.vscode/
+*.DotSettings.user
+Thumbs.db
+.DS_Store
