@@ -6,6 +6,9 @@ namespace Crosstalk.Relay;
 public sealed class RelayLog
 {
     const int Capacity = 500;
+    readonly Config.FileLogSink? _file;
+
+    public RelayLog(Config.FileLogSink? file = null) => _file = file;
     readonly object _lock = new();
     readonly LinkedList<LogEntry> _entries = new();
     readonly List<Channel<LogEntry>> _subscribers = new();
@@ -25,6 +28,7 @@ public sealed class RelayLog
             subs = _subscribers.ToArray();
         }
         foreach (var s in subs) s.Writer.TryWrite(entry);
+        _file?.Write($"{entry.At.ToLocalTime():HH:mm:ss.fff} RLY {kind,-6} {platform,-7} {author}: {text}{(detail is null ? "" : $" — {detail}")}");
         return entry;
     }
 

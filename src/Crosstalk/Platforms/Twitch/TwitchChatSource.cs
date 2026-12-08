@@ -105,6 +105,7 @@ public sealed class TwitchChatSource : ChatSourceBase
         if (!isReconnect)
             await _api.SubscribeChatMessagesAsync(reader, broadcasterId, sessionId, ct);
 
+        _log.LogInformation("Twitch chat connected as {Reader} (session {Session}, keepalive {Keepalive}s)", reader, sessionId[..Math.Min(8, sessionId.Length)], keepalive);
         SetStatus("Connected", null);
         var readTimeout = TimeSpan.FromSeconds(keepalive + 10);
 

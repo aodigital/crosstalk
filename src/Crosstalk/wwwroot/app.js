@@ -369,6 +369,11 @@
       <div class="card">
         <div class="row" style="justify-content:space-between"><h2 style="margin:0">Activity</h2><button class="btn sm" id="clearLog">Clear view</button></div>
         <div class="log" id="log"></div>
+      </div>
+      <div class="card">
+        <h2>Something not working?</h2>
+        <p class="small muted">Copy diagnostics gathers the recent log, reader states, quota and settings into one block of text with tokens and secrets removed. Paste it to whoever is helping you.</p>
+        <div class="row"><button class="btn primary" id="copyDiag">Copy diagnostics</button><button class="btn" id="openLogs">Open log folder</button><span class="muted small" id="diagRes"></span></div>
       </div>`;
 
     $('#toggleRelay').onclick = async () => { await api('POST', r.running ? '/relay/stop' : '/relay/start'); await refresh(); };
@@ -394,6 +399,16 @@
       catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
     };
     $('#clearLog').onclick = () => { $('#log').innerHTML = ''; };
+    $('#copyDiag').onclick = async () => {
+      const out = $('#diagRes'); out.textContent = 'Gathering…';
+      try {
+        const text = await (await fetch('/api/diagnostics')).text();
+        await navigator.clipboard.writeText(text);
+        out.textContent = `Copied ${text.split('\n').length} lines to the clipboard.`;
+        toast('Diagnostics copied', 'ok');
+      } catch (e) { out.textContent = 'Could not copy: ' + e.message; }
+    };
+    $('#openLogs').onclick = () => api('POST', '/diagnostics/open-folder').catch(e => toast(e.message, 'bad'));
     loadLog();
   }
 

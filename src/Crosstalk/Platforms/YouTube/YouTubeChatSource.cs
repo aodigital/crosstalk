@@ -188,7 +188,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (first) { SetStatus("Connected", _settings.Get().YouTubeVideoTitle); first = false; }
+            if (first) { _log.LogInformation("YouTube chat stream connected ({Mode})", isResume ? "resumed" : "fresh"); SetStatus("Connected", _settings.Get().YouTubeVideoTitle); first = false; }
 
             if (root.TryGetProperty("nextPageToken", out var npt) && npt.ValueKind == JsonValueKind.String) nextToken = npt.GetString();
             if (root.TryGetProperty("offlineAt", out var off) && off.ValueKind == JsonValueKind.String) ended = true;

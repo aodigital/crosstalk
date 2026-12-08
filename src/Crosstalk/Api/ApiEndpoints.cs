@@ -180,6 +180,9 @@ public static class ApiEndpoints
             return Results.Ok(new { outcome });
         }));
 
+        api.MapGet("/diagnostics", (DiagnosticsReport diag) => Results.Text(diag.Build(), "text/plain; charset=utf-8"));
+        api.MapPost("/diagnostics/open-folder", (DiagnosticsReport diag) => { diag.OpenLogFolder(); return Results.Ok(); });
+
         api.MapPost("/quota/reset", (QuotaMeter quota) => { quota.ResetManually(); return Results.Ok(quota.Current()); });
 
         api.MapGet("/log", (long after, RelayLog log) => Results.Ok(log.After(after)));

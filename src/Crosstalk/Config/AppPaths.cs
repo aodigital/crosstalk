@@ -9,6 +9,7 @@ public static class AppPaths
     public static string CredentialsFile => Path.Combine(DataDir, "credentials.dat");
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
     public static string QuotaFile => Path.Combine(DataDir, "quota.json");
+    public static string LogDir => Path.Combine(DataDir, "logs");
 
     public static void EnsureDirs() => Directory.CreateDirectory(DataDir);
 }
