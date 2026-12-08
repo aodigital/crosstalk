@@ -19,6 +19,9 @@ Early scaffold. Working today:
 - Twitch authorization (device code flow, Public client, no secret) and Google authorization
   (desktop OAuth with PKCE on a loopback redirect), with automatic token refresh.
 - Encrypted-at-rest credential store (Windows DPAPI).
+- Optional bot account: a dedicated Twitch account can read and post instead of the streamer (the
+  streamer's own authorization grants it channel access); on YouTube, whichever account signs in
+  is the one that posts, so a bot channel just signs in instead of the streamer.
 - Live chat readers: Twitch via EventSub over WebSocket (keepalive, reconnect, re-subscribe) and
   YouTube via the `liveChatMessages.streamList` streaming endpoint (5 units per connection, resumes
   with the last page token, follows the live chat selected on the dashboard).
@@ -32,7 +35,6 @@ Not yet implemented:
 
 - Verified against live Twitch and YouTube streams (the readers are written to the documented
   protocols but have not yet been run against a real broadcast).
-- Separate bot-account identity (relayed lines currently post as the authorized account).
 - Wizard screenshots (see `src/Crosstalk/wwwroot/guides/img/README.md`).
 - Installer / single-file publish pipeline.
 

@@ -46,7 +46,7 @@ public sealed class CredentialStore
     public CredentialStatus Status()
     {
         var s = Get();
-        return new CredentialStatus(Describe(s.Twitch, requiresSecret: false), Describe(s.YouTube, requiresSecret: true));
+        return new CredentialStatus(Describe(s.Twitch, requiresSecret: false), Describe(s.TwitchBot, requiresSecret: false), Describe(s.YouTube, requiresSecret: true));
     }
 
     static PlatformStatus Describe(PlatformCredentials c, bool requiresSecret) => new(
@@ -98,10 +98,18 @@ public sealed class CredentialStore
 
 public sealed class CredentialSet
 {
+    /// <summary>The streamer's own Twitch account. Grants the app access to the channel and, with no bot, also posts.</summary>
     public PlatformCredentials Twitch { get; set; } = new();
+
+    /// <summary>Optional separate Twitch account that posts relayed lines. Shares the Client ID with <see cref="Twitch"/>.</summary>
+    public PlatformCredentials TwitchBot { get; set; } = new();
+
+    /// <summary>The Google account that posts to YouTube: the streamer's own channel or a dedicated bot channel.</summary>
     public PlatformCredentials YouTube { get; set; } = new();
 
-    public CredentialSet Clone() => new() { Twitch = Twitch.Clone(), YouTube = YouTube.Clone() };
+    public bool UsesTwitchBot => TwitchBot.IsAuthorized && !string.IsNullOrEmpty(TwitchBot.AccountId);
+
+    public CredentialSet Clone() => new() { Twitch = Twitch.Clone(), TwitchBot = TwitchBot.Clone(), YouTube = YouTube.Clone() };
 }
 
 public sealed class PlatformCredentials
@@ -141,6 +149,6 @@ public sealed class PlatformCredentials
     };
 }
 
-public sealed record CredentialStatus(PlatformStatus Twitch, PlatformStatus YouTube);
+public sealed record CredentialStatus(PlatformStatus Twitch, PlatformStatus TwitchBot, PlatformStatus YouTube);
 
 public sealed record PlatformStatus(bool HasApp, bool Authorized, string? AccountName, string? AccountId, string[] Scopes, string? ClientIdHint);

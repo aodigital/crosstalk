@@ -40,6 +40,7 @@
       case 'twitch-app': return c.twitch.hasApp;
       case 'twitch-auth': return c.twitch.authorized;
       case 'twitch-check': return c.twitch.authorized && !!c.twitch.accountName;
+      case 'twitch-bot': return c.twitchBot.authorized || ack('twitch-bot-skip');
       case 'yt-project': case 'yt-enable': case 'yt-consent': return ack(step.id) || c.youTube.hasApp;
       case 'yt-client': return c.youTube.hasApp;
       case 'yt-auth': return c.youTube.authorized;
@@ -54,7 +55,7 @@
     const c = state.credentials, q = state.quota, r = state.relay;
     const pill = (ok, warn, label) => `<span class="pill"><span class="dot ${ok ? 'ok' : warn ? 'warn' : ''}"></span>${label}</span>`;
     $('#sideStatus').innerHTML =
-      pill(c.twitch.authorized, c.twitch.hasApp, c.twitch.authorized ? `Twitch: ${esc(c.twitch.accountName || 'linked')}` : 'Twitch: not linked') +
+      pill(c.twitch.authorized, c.twitch.hasApp, c.twitch.authorized ? `Twitch: ${esc(c.twitch.accountName || 'linked')}${c.twitchBot.authorized ? ` + bot ${esc(c.twitchBot.accountName || '')}` : ''}` : 'Twitch: not linked') +
       pill(c.youTube.authorized, c.youTube.hasApp, c.youTube.authorized ? `YouTube: ${esc(c.youTube.accountName || 'linked')}` : 'YouTube: not linked') +
       pill(r.running && !state.settings.shadowMode, r.running, r.running ? (state.settings.shadowMode ? 'Relay: shadow mode' : 'Relay: live') : 'Relay: stopped') +
       pill(q.mode === 'Normal', q.mode === 'Conserve', `YT quota: ${q.remaining.toLocaleString()} left`);
@@ -165,43 +166,32 @@
           ${c.twitch.authorized ? `<div class="notice ok">Twitch is authorized${c.twitch.accountName ? ` as <strong>${esc(c.twitch.accountName)}</strong>` : ''}. You can authorize again to switch accounts.</div>` : ''}
           <div class="row"><button class="btn primary" id="start">${c.twitch.authorized ? 'Authorize again' : 'Start'}</button></div>
           <div class="result" id="res"></div>`;
-        $('#start').onclick = async () => {
-          const res = $('#res');
-          try {
-            const d = await api('POST', '/twitch/auth/start');
-            res.innerHTML = `<p>Enter this code at <a href="${esc(d.verificationUri)}" target="_blank" rel="noopener">${esc(d.verificationUri)}</a>:</p>
-              <div class="row"><span class="code-big" id="code">${esc(d.userCode)}</span><button class="btn sm" id="copy">Copy</button></div>
-              <p class="muted small" id="wait">Waiting for you to approve it on Twitch…</p>`;
-            $('#copy').onclick = () => navigator.clipboard.writeText(d.userCode).then(() => toast('Code copied'));
-            window.open(d.verificationUri, '_blank', 'noopener');
-            const interval = Math.max(d.interval || 5, 3) * 1000;
-            const poll = async () => {
-              if (!document.body.contains(res)) return;
-              try {
-                const p = await api('POST', '/twitch/auth/poll');
-                if (p.status === 'pending') return setTimeout(poll, interval);
-                if (p.status === 'complete') { toast(`Twitch authorized as ${p.accountName || 'you'}`, 'ok'); await refresh(); activeStep++; renderSetup(); return; }
-                res.innerHTML = `<div class="notice bad">${esc(p.message || 'Authorization failed.')}</div>`;
-              } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
-            };
-            setTimeout(poll, interval);
-          } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
-        };
+        $('#start').onclick = () => runDeviceFlow($('#res'), 'broadcaster', async p => { toast(`Twitch authorized as ${p.accountName || 'you'}`, 'ok'); await refresh(); activeStep++; renderSetup(); });
         break;
       }
       case 'twitchTest': {
         if (!c.twitch.authorized) { a.innerHTML = `<div class="notice warn">Authorize Twitch in the previous step first.</div>`; break; }
         a.innerHTML = `<div class="row"><button class="btn primary" id="check">Check</button></div><div class="result" id="res"></div>`;
-        $('#check').onclick = async () => {
-          const res = $('#res'); res.innerHTML = '<p class="muted">Asking Twitch…</p>';
-          try {
-            const r = await api('POST', '/twitch/test');
-            res.innerHTML = r.ok
-              ? `<div class="notice ok">Signed in as <strong>${esc(r.displayName)}</strong> (<code>${esc(r.login)}</code>). All ${r.scopes.length} permissions present.</div>`
-              : `<div class="notice warn">Signed in as <strong>${esc(r.displayName)}</strong>, but these permissions are missing: <code>${r.missingScopes.map(esc).join('</code> <code>')}</code>. Go back a step and authorize again.</div>`;
-            await refresh();
-          } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
-        };
+        $('#check').onclick = () => runTwitchCheck($('#res'), 'broadcaster');
+        break;
+      }
+      case 'twitchBot': {
+        if (!c.twitch.authorized) { a.innerHTML = `<div class="notice warn">Authorize your own Twitch account in step 2 first; the bot relies on it for channel access.</div>`; break; }
+        if (c.twitchBot.authorized) {
+          a.innerHTML = `
+            <div class="notice ok">Relayed lines will be posted by <strong>${esc(c.twitchBot.accountName || 'the bot')}</strong>.</div>
+            <div class="row"><button class="btn primary" id="check">Check the bot</button><button class="btn" id="start">Authorize a different bot</button><button class="btn danger" id="remove">Stop using a bot</button></div>
+            <div class="result" id="res"></div>`;
+          $('#check').onclick = () => runTwitchCheck($('#res'), 'bot');
+          $('#start').onclick = () => runDeviceFlow($('#res'), 'bot', async p => { toast(`Bot authorized as ${p.accountName}`, 'ok'); await refresh(); renderSetup(); });
+          $('#remove').onclick = async () => { if (confirm('Stop using the bot account? Relayed lines will post as your own account again.')) { await api('DELETE', '/twitch/bot'); await refresh(); renderSetup(); } };
+        } else {
+          a.innerHTML = `
+            <div class="row"><button class="btn primary" id="start">Start (sign in as the bot first)</button><button class="btn" id="skip">Skip, post as my own account</button></div>
+            <div class="result" id="res"></div>`;
+          $('#start').onclick = () => runDeviceFlow($('#res'), 'bot', async p => { toast(`Bot authorized as ${p.accountName}`, 'ok'); localStorage.removeItem('ack:twitch-bot-skip'); await refresh(); renderSetup(); });
+          $('#skip').onclick = () => { localStorage.setItem('ack:twitch-bot-skip', '1'); activeStep++; renderSetup(); };
+        }
         break;
       }
       case 'youtubeApp': {
@@ -261,12 +251,47 @@
     }
   }
 
+  // Twitch device-code flow for either identity ('broadcaster' or 'bot'). Shows the code, opens the activate page, polls until approved.
+  async function runDeviceFlow(res, identity, onComplete) {
+    try {
+      const d = await api('POST', `/twitch/auth/start?identity=${identity}`);
+      res.innerHTML = `<p>Enter this code at <a href="${esc(d.verificationUri)}" target="_blank" rel="noopener">${esc(d.verificationUri)}</a>${identity === 'bot' ? ' <strong>in the window where you are signed in as the bot</strong>' : ''}:</p>
+        <div class="row"><span class="code-big" id="code">${esc(d.userCode)}</span><button class="btn sm" id="copy">Copy</button></div>
+        <p class="muted small" id="wait">Waiting for you to approve it on Twitch…</p>`;
+      $('#copy', res).onclick = () => navigator.clipboard.writeText(d.userCode).then(() => toast('Code copied'));
+      if (identity !== 'bot') window.open(d.verificationUri, '_blank', 'noopener');
+      const interval = Math.max(d.interval || 5, 3) * 1000;
+      const poll = async () => {
+        if (!document.body.contains(res)) return;
+        try {
+          const p = await api('POST', `/twitch/auth/poll?identity=${identity}`);
+          if (p.status === 'pending') return setTimeout(poll, interval);
+          if (p.status === 'complete') return onComplete(p);
+          res.innerHTML = `<div class="notice bad">${esc(p.message || 'Authorization failed.')}</div>`;
+        } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+      };
+      setTimeout(poll, interval);
+    } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+  }
+
+  async function runTwitchCheck(res, identity) {
+    res.innerHTML = '<p class="muted">Asking Twitch…</p>';
+    try {
+      const r = await api('POST', `/twitch/test?identity=${identity}`);
+      const who = identity === 'bot' ? 'The bot is' : 'Signed in as';
+      res.innerHTML = r.ok
+        ? `<div class="notice ok">${who} <strong>${esc(r.displayName)}</strong> (<code>${esc(r.login)}</code>). All ${r.scopes.length} permissions present.</div>`
+        : `<div class="notice warn">${who} <strong>${esc(r.displayName)}</strong>, but these permissions are missing: <code>${r.missingScopes.map(esc).join('</code> <code>')}</code>. Authorize again.</div>`;
+      await refresh();
+    } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+  }
+
   function renderFinish(steps) {
     const c = state.credentials;
     const allDone = steps.every(stepDone);
     $('#guide').innerHTML = `
       <header><h2>${allDone ? 'All set' : 'Almost there'}</h2></header>
-      ${allDone ? `<div class="notice ok">Twitch (<strong>${esc(c.twitch.accountName)}</strong>) and YouTube (<strong>${esc(c.youTube.accountName)}</strong>) are both connected.</div>`
+      ${allDone ? `<div class="notice ok">Twitch (<strong>${esc(c.twitch.accountName)}</strong>${c.twitchBot.authorized ? `, posting as bot <strong>${esc(c.twitchBot.accountName)}</strong>` : ''}) and YouTube (<strong>${esc(c.youTube.accountName)}</strong>) are both connected.</div>`
                 : `<div class="notice warn">Some steps are not finished yet. Use the list on the left to go back to them.</div>`}
       <h2 style="margin-top:18px">What happens next</h2>
       <ol>
@@ -444,9 +469,10 @@
         </div>
         <div class="card">
           <h2>Accounts</h2>
-          <p class="small">Twitch: ${c.twitch.authorized ? `<strong>${esc(c.twitch.accountName)}</strong>` : '<span class="muted">not linked</span>'}<br>YouTube: ${c.youTube.authorized ? `<strong>${esc(c.youTube.accountName)}</strong>` : '<span class="muted">not linked</span>'}</p>
+          <p class="small">Twitch: ${c.twitch.authorized ? `<strong>${esc(c.twitch.accountName)}</strong>` : '<span class="muted">not linked</span>'}<br>Twitch bot: ${c.twitchBot.authorized ? `<strong>${esc(c.twitchBot.accountName)}</strong>` : '<span class="muted">none, posting as the streamer</span>'}<br>YouTube: ${c.youTube.authorized ? `<strong>${esc(c.youTube.accountName)}</strong>` : '<span class="muted">not linked</span>'}</p>
           <div class="row">
             <button class="btn danger sm" id="dropTwitch">Disconnect Twitch</button>
+            ${c.twitchBot.authorized ? '<button class="btn danger sm" id="dropBot">Remove Twitch bot</button>' : ''}
             <button class="btn danger sm" id="dropYt">Disconnect YouTube</button>
             <button class="btn sm" id="resetQuota" title="Only if you know the counter is wrong, e.g. after Google granted a quota increase mid-day.">Reset quota counter</button>
           </div>
@@ -466,6 +492,7 @@
       } catch (e) { toast(e.message, 'bad'); }
     };
     $('#dropTwitch').onclick = async () => { if (confirm('Remove the saved Twitch keys and sign out?')) { await api('DELETE', '/twitch'); activeStep = null; await refresh(); } };
+    const dropBot = $('#dropBot'); if (dropBot) dropBot.onclick = async () => { if (confirm('Remove the bot account? Relayed lines will post as your own account.')) { await api('DELETE', '/twitch/bot'); await refresh(); } };
     $('#dropYt').onclick = async () => { if (confirm('Remove the saved Google keys and sign out?')) { await api('DELETE', '/youtube'); activeStep = null; await refresh(); } };
     $('#resetQuota').onclick = async () => { if (confirm('Reset today\'s YouTube quota counter to zero? Only do this if it is wrong.')) { await api('POST', '/quota/reset'); await refresh(); } };
   }

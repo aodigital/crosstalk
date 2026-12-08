@@ -112,7 +112,7 @@ public sealed class RelayEngine : BackgroundService
         var platformName = msg.Platform.ToString();
 
         // Our own relayed lines come back to us as ordinary chat; drop them before they reach the overlay.
-        if (_echo.IsEcho(msg, creds.Twitch.AccountId, creds.YouTube.AccountId))
+        if (_echo.IsEcho(msg, creds.UsesTwitchBot ? creds.TwitchBot.AccountId : null))
         {
             lock (_stateLock) _dropped++;
             _log.Add("drop", platformName, msg.AuthorName, msg.Text, "echo of our own relay");
@@ -152,6 +152,8 @@ public sealed class RelayEngine : BackgroundService
             return "shadow";
         }
 
+        // Remember before sending: the platform can echo the line back to us before the send call returns.
+        _echo.RememberSent(target, line);
         try
         {
             if (target == Platform.YouTube)
@@ -160,10 +162,10 @@ public sealed class RelayEngine : BackgroundService
             }
             else
             {
-                var result = await _twitch.SendChatMessageAsync(creds.Twitch.AccountId!, creds.Twitch.AccountId!, line, ct);
+                var sender = creds.UsesTwitchBot ? TwitchIdentity.Bot : TwitchIdentity.Broadcaster;
+                var result = await _twitch.SendChatMessageAsync(sender, creds.Twitch.AccountId!, line, ct);
                 if (!result.Sent) return Fail(msg, target, result.DropReason ?? "Twitch dropped the message");
             }
-            _echo.RememberSent(target, line);
             lock (_stateLock) _relayed++;
             _log.Add("sent", target.ToString(), msg.AuthorName, line);
             return "sent";

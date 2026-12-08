@@ -1,11 +1,14 @@
+using System.Text.RegularExpressions;
+
 namespace Crosstalk.Relay;
 
 /// <summary>
 /// Stops the relay feeding on itself. A line we post to YouTube comes back to us as a YouTube
 /// message; without this it would be relayed to Twitch, read again, and bounce forever.
-/// Two guards: messages from our own accounts are ignored, and any text we sent recently is ignored.
+/// Matching is by text, so the streamer's own chat lines still relay. A dedicated Twitch bot
+/// account is additionally ignored outright, since nothing it says is ever worth relaying.
 /// </summary>
-public sealed class EchoSuppressor
+public sealed partial class EchoSuppressor
 {
     static readonly TimeSpan Window = TimeSpan.FromMinutes(2);
     readonly object _lock = new();
@@ -20,10 +23,9 @@ public sealed class EchoSuppressor
         }
     }
 
-    public bool IsEcho(ChatMessage msg, string? ownTwitchId, string? ownYouTubeChannelId)
+    public bool IsEcho(ChatMessage msg, string? twitchBotId)
     {
-        if (msg.Platform == Platform.Twitch && ownTwitchId is not null && msg.AuthorId == ownTwitchId) return true;
-        if (msg.Platform == Platform.YouTube && ownYouTubeChannelId is not null && msg.AuthorId == ownYouTubeChannelId) return true;
+        if (msg.Platform == Platform.Twitch && twitchBotId is not null && msg.AuthorId == twitchBotId) return true;
         lock (_lock)
         {
             Prune();
@@ -31,7 +33,8 @@ public sealed class EchoSuppressor
         }
     }
 
-    static string Key(Platform p, string text) => $"{p}|{text.Trim()}";
+    /// <summary>Platforms may collapse whitespace or trim what we post, so compare loosely.</summary>
+    static string Key(Platform p, string text) => $"{p}|{Whitespace().Replace(text.Trim(), " ").ToLowerInvariant()}";
 
     void Prune()
     {
@@ -39,4 +42,7 @@ public sealed class EchoSuppressor
         foreach (var k in _recentlySent.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToList())
             _recentlySent.Remove(k);
     }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
 }

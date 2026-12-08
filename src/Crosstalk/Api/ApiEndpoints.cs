@@ -42,28 +42,35 @@ public static class ApiEndpoints
             if (id.Length < 10) return Error("That does not look like a Twitch Client ID.");
             store.Update(c =>
             {
-                if (c.Twitch.ClientId != id) c.Twitch.ClearTokens();
+                if (c.Twitch.ClientId != id) { c.Twitch.ClearTokens(); c.TwitchBot = new PlatformCredentials(); }
                 c.Twitch.ClientId = id;
                 c.Twitch.ClientSecret = null;
             });
             return Results.Ok(store.Status().Twitch);
         });
 
-        api.MapPost("/twitch/auth/start", (TwitchAuth auth, CancellationToken ct) => Try(async () => Results.Ok(await auth.StartDeviceFlowAsync(ct))));
-        api.MapPost("/twitch/auth/poll", (TwitchAuth auth, CancellationToken ct) => Try(async () => Results.Ok(await auth.PollDeviceFlowAsync(ct))));
+        api.MapPost("/twitch/auth/start", (string? identity, TwitchAuth auth, CancellationToken ct) => Try(async () => Results.Ok(await auth.StartDeviceFlowAsync(Identity(identity), ct))));
+        api.MapPost("/twitch/auth/poll", (string? identity, TwitchAuth auth, CancellationToken ct) => Try(async () => Results.Ok(await auth.PollDeviceFlowAsync(Identity(identity), ct))));
 
-        api.MapPost("/twitch/test", (TwitchAuth auth, TwitchApi twitch, CancellationToken ct) => Try(async () =>
+        api.MapPost("/twitch/test", (string? identity, TwitchAuth auth, TwitchApi twitch, CancellationToken ct) => Try(async () =>
         {
-            var v = await auth.ValidateAsync(ct);
+            var id = Identity(identity);
+            var v = await auth.ValidateAsync(id, ct);
             if (v is null) return Error("Twitch no longer accepts this token. Authorize again.");
-            var missing = TwitchAuth.RequiredScopes.Except(v.Scopes).ToArray();
-            var user = await twitch.GetCurrentUserAsync(ct);
-            return Results.Ok(new { ok = missing.Length == 0, login = v.Login, displayName = user?.DisplayName ?? v.Login, userId = v.UserId, scopes = v.Scopes, missingScopes = missing });
+            var missing = TwitchAuth.ScopesFor(id).Except(v.Scopes).ToArray();
+            var user = await twitch.GetCurrentUserAsync(id, ct);
+            return Results.Ok(new { ok = missing.Length == 0, identity = id, login = v.Login, displayName = user?.DisplayName ?? v.Login, userId = v.UserId, scopes = v.Scopes, missingScopes = missing });
         }));
+
+        api.MapDelete("/twitch/bot", (CredentialStore store) =>
+        {
+            store.Update(c => c.TwitchBot = new PlatformCredentials());
+            return Results.Ok(store.Status());
+        });
 
         api.MapDelete("/twitch", (CredentialStore store) =>
         {
-            store.Update(c => c.Twitch = new PlatformCredentials());
+            store.Update(c => { c.Twitch = new PlatformCredentials(); c.TwitchBot = new PlatformCredentials(); });
             return Results.Ok(store.Status().Twitch);
         });
 
@@ -211,6 +218,8 @@ public static class ApiEndpoints
             }
         });
     }
+
+    static TwitchIdentity Identity(string? s) => string.Equals(s, "bot", StringComparison.OrdinalIgnoreCase) ? TwitchIdentity.Bot : TwitchIdentity.Broadcaster;
 
     static IResult Error(string message, int status = 400) => Results.Json(new { error = message }, Json, statusCode: status);
 

@@ -36,8 +36,10 @@ public sealed class TwitchChatSource : ChatSourceBase
 
         while (!ct.IsCancellationRequested)
         {
-            var creds = _store.Get().Twitch;
-            if (!creds.IsAuthorized || string.IsNullOrEmpty(creds.AccountId))
+            var set = _store.Get();
+            var broadcaster = set.Twitch;
+            var reader = set.UsesTwitchBot ? TwitchIdentity.Bot : TwitchIdentity.Broadcaster;
+            if (!broadcaster.IsAuthorized || string.IsNullOrEmpty(broadcaster.AccountId))
             {
                 SetStatus("Not authorized", "Finish Twitch setup first");
                 if (!await DelayAsync(TimeSpan.FromSeconds(15), ct)) break;
@@ -47,7 +49,7 @@ public sealed class TwitchChatSource : ChatSourceBase
             try
             {
                 SetStatus(reconnectUrl is null ? "Connecting" : "Reconnecting", null);
-                var next = await SessionAsync(reconnectUrl ?? WsUrl, isReconnect: reconnectUrl is not null, creds.AccountId, onMessage, ct);
+                var next = await SessionAsync(reconnectUrl ?? WsUrl, isReconnect: reconnectUrl is not null, reader, broadcaster.AccountId, onMessage, ct);
                 reconnectUrl = next;
                 backoff = TimeSpan.FromSeconds(1);
                 if (next is null)
@@ -81,7 +83,7 @@ public sealed class TwitchChatSource : ChatSourceBase
     }
 
     /// <summary>One WebSocket session. Returns a reconnect URL when Twitch asks us to move, or null when the socket closed.</summary>
-    async Task<string?> SessionAsync(string url, bool isReconnect, string accountId, Func<ChatMessage, CancellationToken, Task> onMessage, CancellationToken ct)
+    async Task<string?> SessionAsync(string url, bool isReconnect, TwitchIdentity reader, string broadcasterId, Func<ChatMessage, CancellationToken, Task> onMessage, CancellationToken ct)
     {
         using var ws = new ClientWebSocket();
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -101,7 +103,7 @@ public sealed class TwitchChatSource : ChatSourceBase
 
         // Subscriptions survive a Twitch-initiated reconnect; only a fresh session needs one.
         if (!isReconnect)
-            await _api.SubscribeChatMessagesAsync(accountId, accountId, sessionId, ct);
+            await _api.SubscribeChatMessagesAsync(reader, broadcasterId, sessionId, ct);
 
         SetStatus("Connected", null);
         var readTimeout = TimeSpan.FromSeconds(keepalive + 10);

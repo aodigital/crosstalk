@@ -23,9 +23,9 @@ public sealed class TwitchApi
     public sealed record TwitchUser(string Id, string Login, string DisplayName);
     public sealed record SendResult(bool Sent, string? DropReason);
 
-    public async Task<TwitchUser?> GetCurrentUserAsync(CancellationToken ct)
+    public async Task<TwitchUser?> GetCurrentUserAsync(TwitchIdentity identity, CancellationToken ct)
     {
-        using var req = await BuildAsync(HttpMethod.Get, "/users", ct);
+        using var req = await BuildAsync(identity, HttpMethod.Get, "/users", ct);
         using var res = await _http.CreateClient().SendAsync(req, ct);
         res.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
@@ -35,14 +35,18 @@ public sealed class TwitchApi
         return new TwitchUser(u.GetProperty("id").GetString()!, u.GetProperty("login").GetString()!, u.GetProperty("display_name").GetString()!);
     }
 
-    /// <summary>Posts a chat message. Sender must hold user:write:chat; if sender is not the broadcaster it also needs user:bot and channel:bot (or be a moderator).</summary>
-    public async Task<SendResult> SendChatMessageAsync(string broadcasterId, string senderId, string text, CancellationToken ct)
+    /// <summary>
+    /// Posts a chat message as <paramref name="sender"/> into the broadcaster's channel. A bot sender needs
+    /// user:write:chat and user:bot on its own token plus channel:bot granted by the broadcaster (or moderator status).
+    /// </summary>
+    public async Task<SendResult> SendChatMessageAsync(TwitchIdentity sender, string broadcasterId, string text, CancellationToken ct)
     {
-        using var req = await BuildAsync(HttpMethod.Post, "/chat/messages", ct);
+        var senderId = _auth.Get(sender).AccountId ?? throw new TwitchAuthException("The sending Twitch account has no user id yet. Run the Twitch check in setup.");
+        using var req = await BuildAsync(sender, HttpMethod.Post, "/chat/messages", ct);
         req.Content = JsonContent.Create(new { broadcaster_id = broadcasterId, sender_id = senderId, message = text });
         using var res = await _http.CreateClient().SendAsync(req, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
-        if (!res.IsSuccessStatusCode) return new SendResult(false, $"HTTP {(int)res.StatusCode}: {body}");
+        if (!res.IsSuccessStatusCode) return new SendResult(false, FriendlySendError((int)res.StatusCode, body));
 
         using var doc = JsonDocument.Parse(body);
         var data = doc.RootElement.GetProperty("data");
@@ -55,15 +59,16 @@ public sealed class TwitchApi
         return new SendResult(sent, reason);
     }
 
-    /// <summary>Subscribes a WebSocket EventSub session to channel.chat.message. Needs user:read:chat on the user token.</summary>
-    public async Task SubscribeChatMessagesAsync(string broadcasterId, string userId, string sessionId, CancellationToken ct)
+    /// <summary>Subscribes a WebSocket EventSub session to channel.chat.message, reading as <paramref name="reader"/>.</summary>
+    public async Task SubscribeChatMessagesAsync(TwitchIdentity reader, string broadcasterId, string sessionId, CancellationToken ct)
     {
-        using var req = await BuildAsync(HttpMethod.Post, "/eventsub/subscriptions", ct);
+        var readerId = _auth.Get(reader).AccountId ?? throw new TwitchAuthException("The reading Twitch account has no user id yet. Run the Twitch check in setup.");
+        using var req = await BuildAsync(reader, HttpMethod.Post, "/eventsub/subscriptions", ct);
         req.Content = JsonContent.Create(new
         {
             type = "channel.chat.message",
             version = "1",
-            condition = new { broadcaster_user_id = broadcasterId, user_id = userId },
+            condition = new { broadcaster_user_id = broadcasterId, user_id = readerId },
             transport = new { method = "websocket", session_id = sessionId },
         });
         using var res = await _http.CreateClient().SendAsync(req, ct);
@@ -73,14 +78,24 @@ public sealed class TwitchApi
         throw status switch
         {
             401 => new TwitchAuthException("Twitch rejected the token for chat subscription. Authorize again."),
+            403 when reader == TwitchIdentity.Bot => new TwitchAuthException("Twitch refused to let the bot read this channel. The streamer must authorize Crosstalk (setup step 2) so the bot gets channel access, or make the bot a moderator."),
             403 => new TwitchAuthException("Twitch refused the chat subscription: the account is missing the user:read:chat or user:bot permission. Authorize again."),
             _ => new HttpRequestException($"Twitch EventSub subscription failed ({status}): {body}"),
         };
     }
 
-    async Task<HttpRequestMessage> BuildAsync(HttpMethod method, string path, CancellationToken ct)
+    static string FriendlySendError(int status, string body) => status switch
     {
-        var token = await _auth.GetAccessTokenAsync(ct);
+        401 => "Twitch rejected the sending account's token. Authorize again.",
+        403 => "Twitch refused the message: the sending account lacks permission in this channel. If it is a bot, the streamer must authorize Crosstalk, or make the bot a moderator.",
+        422 => "Twitch rejected the message text (too long or not allowed).",
+        429 => "Twitch is rate-limiting messages from this account.",
+        _ => $"HTTP {status}: {body}",
+    };
+
+    async Task<HttpRequestMessage> BuildAsync(TwitchIdentity identity, HttpMethod method, string path, CancellationToken ct)
+    {
+        var token = await _auth.GetAccessTokenAsync(identity, ct);
         var clientId = _store.Get().Twitch.ClientId ?? throw new TwitchAuthException("Twitch Client ID is missing.");
         var req = new HttpRequestMessage(method, Helix + path);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

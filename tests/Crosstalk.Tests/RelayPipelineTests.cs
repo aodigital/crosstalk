@@ -32,14 +32,15 @@ public class RelayPipelineTests
     }
 
     [Fact]
-    public void Echo_suppressor_catches_own_account_and_recently_sent_text()
+    public void Echo_suppressor_catches_bot_account_and_recently_sent_text()
     {
         var e = new EchoSuppressor();
-        Assert.True(e.IsEcho(Msg(Platform.Twitch, "me", "anything", authorId: "123"), ownTwitchId: "123", ownYouTubeChannelId: null));
-        Assert.False(e.IsEcho(Msg(Platform.Twitch, "bob", "anything", authorId: "456"), "123", null));
-        e.RememberSent(Platform.YouTube, "[Twitch] bob: hello");
-        Assert.True(e.IsEcho(Msg(Platform.YouTube, "relaybot", "[Twitch] bob: hello", authorId: "x"), "123", null));
-        Assert.False(e.IsEcho(Msg(Platform.Twitch, "relaybot", "[Twitch] bob: hello", authorId: "x"), "123", null)); // other platform
+        Assert.True(e.IsEcho(Msg(Platform.Twitch, "relaybot", "anything", authorId: "bot1"), twitchBotId: "bot1"));
+        Assert.False(e.IsEcho(Msg(Platform.Twitch, "streamer", "anything", authorId: "123"), twitchBotId: "bot1")); // streamer's own lines relay
+        Assert.False(e.IsEcho(Msg(Platform.Twitch, "streamer", "anything", authorId: "123"), twitchBotId: null));
+        e.RememberSent(Platform.YouTube, "[Twitch] bob:  hello ");
+        Assert.True(e.IsEcho(Msg(Platform.YouTube, "relaybot", "[Twitch] bob: hello", authorId: "x"), null)); // whitespace-insensitive
+        Assert.False(e.IsEcho(Msg(Platform.Twitch, "relaybot", "[Twitch] bob: hello", authorId: "x"), null)); // other platform
     }
 
     [Fact]
