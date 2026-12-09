@@ -1,5 +1,6 @@
 ﻿using Crosstalk.Config;
 using Crosstalk.Credentials;
+using Crosstalk.Moderation;
 using Crosstalk.Platforms.Twitch;
 using Crosstalk.Platforms.YouTube;
 
@@ -23,6 +24,8 @@ public sealed class RelayEngine : BackgroundService
     readonly YouTubeChatSource _youtubeSource;
     readonly TwitchModerationSource _twitchModeration;
     readonly ModerationStore _moderation;
+    readonly ModerationActions _modActions;
+    readonly IdentityStore _identities;
     readonly SessionStore _sessions;
     readonly SessionStats _stats = new();
     readonly ILogger<RelayEngine> _logger;
@@ -36,9 +39,11 @@ public sealed class RelayEngine : BackgroundService
     int _relayed, _dropped, _shadowed;
 
     public RelayEngine(SettingsStore settings, CredentialStore store, QuotaMeter quota, RelayLog log, TwitchApi twitch, YouTubeApi youtube,
-        TwitchChatSource twitchSource, YouTubeChatSource youtubeSource, TwitchModerationSource twitchModeration, ModerationStore moderation, SessionStore sessions, ILogger<RelayEngine> logger)
+        TwitchChatSource twitchSource, YouTubeChatSource youtubeSource, TwitchModerationSource twitchModeration, ModerationStore moderation, ModerationActions modActions, IdentityStore identities, SessionStore sessions, ILogger<RelayEngine> logger)
     {
         _sessions = sessions;
+        _modActions = modActions;
+        _identities = identities;
         _settings = settings;
         _store = store;
         _quota = quota;
@@ -152,8 +157,15 @@ public sealed class RelayEngine : BackgroundService
 
         if (TryHandleModCommand(msg, out var commandResult)) return commandResult;
         if (await TryHandleBothCommandAsync(msg, ct) is { } bothResult) return bothResult;
+        if (await TryHandleLinkCommandAsync(msg, settings, ct) is { } linkResult) return linkResult;
 
         if (_moderation.IsBlocked(msg, out var blockReason)) return Drop(msg, blockReason);
+
+        if (ChatFilter.Check(msg, settings.Filters) is { } hit)
+        {
+            ApplyFilterAction(msg, hit, settings.Filters);
+            return Drop(msg, $"filtered: {hit.Rule} \"{hit.Match}\"");
+        }
 
         var streamerName = creds.Twitch.AccountName ?? creds.YouTube.AccountName;
         var target = msg.Platform == Platform.Twitch ? Platform.YouTube : Platform.Twitch;
@@ -264,6 +276,69 @@ public sealed class RelayEngine : BackgroundService
     /// Moderators and the streamer can manage the cross-platform blocklist from either chat:
     /// !relayblock name, !relayunblock name, !relayblocked. Never relayed, never counted as drops.
     /// </summary>
+    /// <summary>Word and link hits can also act on the message's own platform: delete it, and time the person out.</summary>
+    void ApplyFilterAction(ChatMessage msg, FilterHit hit, FilterSettings f)
+    {
+        if (f.Action == "drop") return;
+        if (msg.Id.StartsWith("test-", StringComparison.Ordinal) || msg.AuthorId.StartsWith("test:", StringComparison.Ordinal))
+        {
+            _log.Add("system", msg.Platform.ToString(), msg.AuthorName, $"test message: would have been {(f.Action == "timeout" ? "deleted and timed out" : "deleted")} on {msg.Platform}");
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (!msg.IsEvent) await _modActions.ApplyAsync(new ModerationActions.Request(msg.Platform, msg.AuthorId, msg.AuthorName, "delete", msg.Id), CancellationToken.None);
+                if (f.Action == "timeout") await _modActions.ApplyAsync(new ModerationActions.Request(msg.Platform, msg.AuthorId, msg.AuthorName, "timeout", Seconds: f.TimeoutSeconds), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _log.Add("error", msg.Platform.ToString(), msg.AuthorName, $"filter hit ({hit.Rule} \"{hit.Match}\") but could not act on {msg.Platform}", ex.Message);
+            }
+        });
+    }
+
+    /// <summary>!link hands out a code; !link CODE in the other chat pairs the two accounts; !unlink undoes it.</summary>
+    async Task<string?> TryHandleLinkCommandAsync(ChatMessage msg, RelaySettings settings, CancellationToken ct)
+    {
+        var text = msg.Text.Trim();
+        var isLink = text.Equals("!link", StringComparison.OrdinalIgnoreCase) || text.StartsWith("!link ", StringComparison.OrdinalIgnoreCase);
+        var isUnlink = text.Equals("!unlink", StringComparison.OrdinalIgnoreCase);
+        if (!isLink && !isUnlink) return null;
+        if (!settings.AllowLinkCommand) return "!link is turned off";
+        var other = msg.Platform == Platform.Twitch ? Platform.YouTube : Platform.Twitch;
+        string reply;
+        if (isUnlink)
+        {
+            var existing = _identities.Find(msg.Platform, msg.AuthorId);
+            if (existing is not null) _identities.Unlink(existing.Id);
+            reply = existing is null ? $"@{msg.AuthorName} your account was not linked." : $"@{msg.AuthorName} your {msg.Platform} and {other} accounts are no longer linked.";
+        }
+        else
+        {
+            var arg = text.Length > 5 ? text[5..].Trim() : "";
+            if (arg.Length == 0)
+            {
+                var existing = _identities.Find(msg.Platform, msg.AuthorId);
+                var code = _identities.Begin(msg.Platform, msg.AuthorId, msg.AuthorName);
+                reply = (existing is null ? "" : $"@{msg.AuthorName} you are already linked (type !unlink to undo). To link a different account: ")
+                      + $"@{msg.AuthorName} your link code is {code}. Type \"!link {code}\" in the {other} chat within 10 minutes.";
+            }
+            else
+            {
+                reply = _identities.Complete(arg, msg.Platform, msg.AuthorId, msg.AuthorName, out var link) switch
+                {
+                    IdentityStore.CompleteResult.Linked => $"@{msg.AuthorName} linked: Twitch {link!.TwitchName} and YouTube {link.YouTubeName} are now the same person to Crosstalk.",
+                    IdentityStore.CompleteResult.SamePlatform => $"@{msg.AuthorName} type that code in the {other} chat, not here.",
+                    _ => $"@{msg.AuthorName} that code is not valid or has expired. Type !link in the {other} chat to get a new one.",
+                };
+            }
+        }
+        _log.Add("system", msg.Platform.ToString(), msg.AuthorName, reply);
+        return "!link -> " + await SayAsync(reply, [msg.Platform], "Crosstalk", ct);
+    }
+
     bool TryHandleModCommand(ChatMessage msg, out string result)
     {
         result = "";
@@ -286,6 +361,27 @@ public sealed class RelayEngine : BackgroundService
                 _log.Add("system", msg.Platform.ToString(), msg.AuthorName, removed > 0 ? $"unblocked \"{arg}\"" : $"\"{arg}\" was not on the blocklist");
                 result = $"unblocked {arg} ({removed})";
                 return true;
+            case "!relayfilter":
+            {
+                var sub = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var verb = sub.Length > 0 ? sub[0].ToLowerInvariant() : "list";
+                var phrase = sub.Length > 1 ? sub[1] : "";
+                if (verb is "add" or "remove" && phrase.Length > 0)
+                {
+                    _settings.Update(s => s.Filters.BlockedWords = verb == "add"
+                        ? s.Filters.BlockedWords.Append(phrase).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                        : s.Filters.BlockedWords.Where(w => !w.Equals(phrase, StringComparison.OrdinalIgnoreCase)).ToArray());
+                    _log.Add("system", msg.Platform.ToString(), msg.AuthorName, verb == "add" ? $"added \"{phrase}\" to the shared word filter" : $"removed \"{phrase}\" from the shared word filter");
+                    result = $"filter {verb} {phrase}";
+                }
+                else
+                {
+                    var words = _settings.Get().Filters.BlockedWords;
+                    _log.Add("system", msg.Platform.ToString(), msg.AuthorName, words.Length == 0 ? "word filter is empty" : $"word filter: {string.Join(", ", words.Take(30))}");
+                    result = "listed filter";
+                }
+                return true;
+            }
             case "!relayblocked":
                 var names = _moderation.All().Select(e => e.DisplayName).Distinct().Take(20).ToList();
                 _log.Add("system", msg.Platform.ToString(), msg.AuthorName, names.Count == 0 ? "blocklist is empty" : $"blocklist: {string.Join(", ", names)}");

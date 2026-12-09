@@ -44,6 +44,11 @@ Feature-complete for a first round of real-stream testing. Working today:
 - Discord alerts: an optional webhook gets a message when a chat reader has been down for over a
   minute, a sign-in expired, the YouTube chat ended, quota runs low, and (optionally) when the relay
   starts or stops. The webhook URL is stored encrypted with the other credentials.
+- Shared word and link filters: one rule set for both chats. A hit is never relayed and can also
+  be deleted on its own platform, or the person timed out there. Mods and the broadcaster are exempt;
+  subscribers, members and VIPs can be allowed to post links. Mods manage words with `!relayfilter`.
+- Linked viewers: `!link` in one chat gives a code, `!link CODE` in the other pairs the accounts. A
+  ban or timeout on one platform is then mirrored to the other for real, and a dock block covers both.
 - Stream summaries: every relay run ends with a summary (messages per platform, relayed, dropped and
   why, events, top chatters, quota spent), shown on the dashboard, kept under Streams with CSV
   export, and posted to Discord if enabled.
@@ -111,6 +116,7 @@ Everything is under `%LOCALAPPDATA%\Crosstalk\`:
 | `quota.json` | YouTube units spent today (Pacific calendar day, matching Google's reset) |
 | `moderation.json` | The shared relay blocklist (bans mirrored from either platform, manual entries) |
 | `sessions\` | One JSON summary per relay run, last 60 kept |
+| `identities.json` | Viewer-linked Twitch and YouTube account pairs |
 | `logs\` | One log file per day, kept for seven days |
 
 Delete the folder to reset the app completely.
@@ -143,6 +149,7 @@ src/Crosstalk/
   Desktop/                   tray icon, start-with-Windows, single instance, console toggle
   Automation/                stream watcher: auto start/stop from Twitch live events
   Alerts/                    Discord webhook alerts and the rules that decide them
+  Moderation/                word/link filters, linked identities, ban mirroring
   Updates/                   GitHub Releases update check
   Api/                       /api/* endpoints and the Google callback
   wwwroot/                   wizard + dashboard (index.html, app.js, guides.js), overlay.html, dock.html; embedded in the exe

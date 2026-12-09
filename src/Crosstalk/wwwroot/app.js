@@ -624,6 +624,29 @@
           <div id="blockList" class="small" style="margin-top:10px"></div>
         </div>
         <div class="card">
+          <h2>Shared word and link filters</h2>
+          <p class="small muted">One set of rules for both chats. A message that hits a rule is never relayed; it can also be deleted, or the person timed out, on the platform it was posted on. Moderators and you are never filtered. Moderators can also type <code>!relayfilter add phrase</code>, <code>!relayfilter remove phrase</code> or <code>!relayfilter list</code> in either chat.</p>
+          <label class="field"><span>Blocked words or phrases, one per line (a single word matches whole words only)</span><textarea id="fWords" rows="4" style="width:100%;font-family:inherit">${esc((s.filters.blockedWords || []).join('\n'))}</textarea></label>
+          <label class="check"><input type="checkbox" id="fLinks" ${s.filters.blockLinks ? 'checked' : ''}><span>Block links</span></label>
+          <div class="row">
+            <label class="field" style="max-width:260px"><span>Links are allowed for</span><select id="fLinksFor"><option value="subscribers" ${s.filters.linksAllowedFor === 'subscribers' ? 'selected' : ''}>mods, subscribers, members and VIPs</option><option value="mods" ${s.filters.linksAllowedFor === 'mods' ? 'selected' : ''}>mods only</option></select></label>
+            <label class="field" style="flex:1"><span>Allowed sites, comma separated (subdomains included)</span><input type="text" id="fDomains" placeholder="youtube.com, twitch.tv, clips.twitch.tv" value="${esc((s.filters.allowedDomains || []).join(', '))}"></label>
+          </div>
+          <div class="row">
+            <label class="field" style="max-width:320px"><span>When a message hits a rule</span><select id="fAction"><option value="drop" ${s.filters.action === 'drop' ? 'selected' : ''}>Do not relay it (nothing else)</option><option value="delete" ${s.filters.action === 'delete' ? 'selected' : ''}>Also delete it on its own platform</option><option value="timeout" ${s.filters.action === 'timeout' ? 'selected' : ''}>Delete it and time the person out</option></select></label>
+            <label class="field" style="max-width:200px"><span>Timeout (seconds)</span><input type="number" id="fTimeout" min="1" max="1209600" value="${s.filters.timeoutSeconds}"></label>
+          </div>
+          <p class="small muted">Deleting or timing out on YouTube costs 50 quota units each. On Twitch it is free. Crosstalk needs the streamer's own Twitch account authorised for this.</p>
+          <div class="row"><input type="text" id="fTry" placeholder="try a message against the rules" style="flex:1"><button class="btn sm" id="fTryBtn">Test</button><span class="small muted" id="fTryRes"></span></div>
+        </div>
+        <div class="card">
+          <h2>Linked viewers</h2>
+          <p class="small muted">A viewer types <code>!link</code> in one chat, gets a code, and types <code>!link CODE</code> in the other chat. Crosstalk then knows both accounts are the same person: a ban or timeout on one platform is applied to the other too, and a dock block covers both. <code>!unlink</code> undoes it. Replies on YouTube cost 20 units.</p>
+          <label class="check"><input type="checkbox" id="allowLink" ${s.allowLinkCommand ? 'checked' : ''}><span>Allow <code>!link</code></span></label>
+          <label class="check"><input type="checkbox" id="mirrorBans" ${s.mirrorBans ? 'checked' : ''}><span>Mirror bans and timeouts between linked accounts <small>Twitch bans can be lifted from either side; YouTube bans can only be lifted in YouTube Studio.</small></span></label>
+          <div id="linkList" class="small" style="margin-top:10px"></div>
+        </div>
+        <div class="card">
           <h2>Automation</h2>
           <label class="check"><input type="checkbox" id="autoStart" ${s.autoStart ? 'checked' : ''}><span>Start the relay when the Twitch stream goes live <small>Uses Twitch's free live/offline signal. Also looks for the YouTube broadcast a few times (50 units per look) so its chat is selected without a click.</small></span></label>
           <label class="check"><input type="checkbox" id="autoStop" ${s.autoStop ? 'checked' : ''}><span>Stop the relay after the Twitch stream ends</span></label>
@@ -717,6 +740,31 @@
       catch (e) { toast(e.message, 'bad'); }
     };
     renderBlocklist();
+    const filterPatch = patch => saveSettings({ filters: { ...state.settings.filters, ...patch } }).then(() => { state.settings.filters = { ...state.settings.filters, ...patch }; }).catch(err => toast(err.message, 'bad'));
+    $('#fWords').onchange = e => filterPatch({ blockedWords: e.target.value.split('\n').map(w => w.trim()).filter(Boolean) });
+    $('#fLinks').onchange = e => filterPatch({ blockLinks: e.target.checked });
+    $('#fLinksFor').onchange = e => filterPatch({ linksAllowedFor: e.target.value });
+    $('#fDomains').onchange = e => filterPatch({ allowedDomains: e.target.value.split(',').map(d => d.trim()).filter(Boolean) });
+    $('#fAction').onchange = e => filterPatch({ action: e.target.value });
+    $('#fTimeout').onchange = e => filterPatch({ timeoutSeconds: +e.target.value });
+    $('#fTryBtn').onclick = async () => {
+      const out = $('#fTryRes');
+      try { const d = await api('POST', '/filters/test', { text: $('#fTry').value, subscriber: false }); out.textContent = d.hit ? `Blocked: ${d.hit.rule} "${d.hit.match}"` : 'Allowed'; }
+      catch (e) { out.textContent = e.message; }
+    };
+    $('#allowLink').onchange = e => saveSettings({ allowLinkCommand: e.target.checked });
+    $('#mirrorBans').onchange = e => saveSettings({ mirrorBans: e.target.checked });
+    const renderLinks = async () => {
+      const list = await api('GET', '/identities');
+      const el = $('#linkList'); if (!el) return;
+      el.innerHTML = list.length === 0 ? '<span class="muted">No linked viewers yet.</span>' : list.map(l => `
+        <div class="row" style="justify-content:space-between;padding:4px 0;border-top:1px solid var(--line)">
+          <span><strong>${esc(l.twitchName)}</strong> <span class="muted">(Twitch)</span> ↔ <strong>${esc(l.youTubeName)}</strong> <span class="muted">(YouTube) · ${new Date(l.linkedAt).toLocaleDateString()}</span></span>
+          <button class="btn sm" data-unlink="${esc(l.id)}">Unlink</button>
+        </div>`).join('');
+      el.querySelectorAll('[data-unlink]').forEach(b => b.onclick = async () => { await api('DELETE', '/identities/' + encodeURIComponent(b.dataset.unlink)); renderLinks(); });
+    };
+    renderLinks();
     $('#dropTwitch').onclick = async () => { if (confirm('Remove the saved Twitch keys and sign out?')) { await api('DELETE', '/twitch'); activeStep = null; await refresh(); } };
     const dropBot = $('#dropBot'); if (dropBot) dropBot.onclick = async () => { if (confirm('Remove the bot account? Relayed lines will post as your own account.')) { await api('DELETE', '/twitch/bot'); await refresh(); } };
     $('#dropYt').onclick = async () => { if (confirm('Remove the saved Google keys and sign out?')) { await api('DELETE', '/youtube'); activeStep = null; await refresh(); } };

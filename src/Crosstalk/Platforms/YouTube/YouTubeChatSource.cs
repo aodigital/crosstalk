@@ -227,7 +227,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
         if (name.Length == 0 && channelId is null) return true;
         var permanent = details.TryGetProperty("banType", out var bt) && bt.GetString() == "permanent";
         TimeSpan? duration = !permanent && details.TryGetProperty("banDurationSeconds", out var secs) && secs.TryGetInt64(out var s) ? TimeSpan.FromSeconds(s) : null;
-        _moderation.Block(Platform.YouTube, channelId, name, duration, "YouTube ban");
+        _moderation.BlockFromPlatform(Platform.YouTube, channelId, name, duration, "YouTube ban");
         _relayLog.Add("system", "YouTube", name, permanent ? "banned on YouTube; relay blocked everywhere" : $"timed out on YouTube for {(duration is { } d ? (int)d.TotalMinutes : 0)}m; relay blocked");
         return true;
     }

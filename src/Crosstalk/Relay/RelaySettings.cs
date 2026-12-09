@@ -33,6 +33,13 @@ public sealed class RelaySettings
 
     public Crosstalk.Alerts.AlertSettings Alerts { get; set; } = new();
 
+    // ---- Moderation ----
+    public Crosstalk.Moderation.FilterSettings Filters { get; set; } = new();
+    /// <summary>Ban or time out a linked viewer's other account when one of them is banned.</summary>
+    public bool MirrorBans { get; set; } = true;
+    /// <summary>Let viewers type !link to pair their Twitch and YouTube accounts.</summary>
+    public bool AllowLinkCommand { get; set; } = true;
+
     public bool DropCommands { get; set; } = true;
     public bool DropEmoteOnly { get; set; } = true;
     public bool DropDuplicates { get; set; } = true;
@@ -62,6 +69,7 @@ public sealed class RelaySettings
         copy.IgnoredAuthors = (string[])IgnoredAuthors.Clone();
         copy.Overlay = Overlay with { };
         copy.Alerts = Alerts with { };
+        copy.Filters = Filters with { BlockedWords = (string[])Filters.BlockedWords.Clone(), AllowedDomains = (string[])Filters.AllowedDomains.Clone() };
         return copy;
     }
 
@@ -71,6 +79,7 @@ public sealed class RelaySettings
         EventFormat = string.IsNullOrWhiteSpace(EventFormat) ? "[{platform}] ★ {author} {event}{text}" : EventFormat.Trim();
         Overlay ??= new OverlaySettings();
         Alerts ??= new Crosstalk.Alerts.AlertSettings();
+        (Filters ??= new Crosstalk.Moderation.FilterSettings()).Normalise();
         AutoStopDelayMinutes = Math.Clamp(AutoStopDelayMinutes, 0, 120);
         Overlay.Normalise();
         MaxMessageLength = Math.Clamp(MaxMessageLength, 20, 500);

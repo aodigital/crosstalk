@@ -35,6 +35,25 @@ public sealed partial class ModerationStore
         string Source,
         DateTimeOffset AddedAt);
 
+    /// <summary>Raised for bans and timeouts the platforms report (not for dock or settings-page blocks).</summary>
+    public event Action<Platform, string?, string, TimeSpan?>? BanSeen;
+    public event Action<Platform, string?, string>? UnbanSeen;
+
+    /// <summary>A ban or timeout reported by the platform itself: goes on the blocklist and out to the mirror.</summary>
+    public Entry BlockFromPlatform(Platform platform, string? authorId, string displayName, TimeSpan? duration, string source)
+    {
+        var entry = Block(platform, authorId, displayName, duration, source);
+        try { BanSeen?.Invoke(platform, authorId, displayName, duration); } catch (Exception ex) { _log.LogDebug("BanSeen handler failed: {Message}", ex.Message); }
+        return entry;
+    }
+
+    public int UnblockFromPlatform(Platform platform, string? authorId, string displayName)
+    {
+        var removed = UnblockOnPlatform(platform, authorId, displayName);
+        try { UnbanSeen?.Invoke(platform, authorId, displayName); } catch (Exception ex) { _log.LogDebug("UnbanSeen handler failed: {Message}", ex.Message); }
+        return removed;
+    }
+
     /// <summary>Records a ban or timeout seen on a platform.</summary>
     public Entry Block(Platform platform, string? authorId, string displayName, TimeSpan? duration, string source)
     {

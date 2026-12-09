@@ -84,12 +84,12 @@ public sealed class TwitchModerationSource
             if (!permanent && ev.TryGetProperty("ends_at", out var ends) && ends.ValueKind == JsonValueKind.String && ends.TryGetDateTimeOffset(out var endsAt))
                 duration = endsAt - DateTimeOffset.UtcNow;
             var reason = ev.TryGetProperty("reason", out var r) ? r.GetString() : null;
-            _moderation.Block(Platform.Twitch, userId, name, duration, "Twitch ban");
+            _moderation.BlockFromPlatform(Platform.Twitch, userId, name, duration, "Twitch ban");
             _relayLog.Add("system", "Twitch", name, permanent ? "banned on Twitch; relay blocked everywhere" : $"timed out on Twitch for {FormatDuration(duration)}; relay blocked", reason);
         }
         else if (type == "channel.unban")
         {
-            var removed = _moderation.UnblockOnPlatform(Platform.Twitch, userId, name);
+            var removed = _moderation.UnblockFromPlatform(Platform.Twitch, userId, name);
             if (removed > 0) _relayLog.Add("system", "Twitch", name, "unbanned on Twitch; relay block lifted");
         }
         return Task.CompletedTask;

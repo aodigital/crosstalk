@@ -1,5 +1,6 @@
 using Crosstalk.Config;
 using Crosstalk.Credentials;
+using Crosstalk.Moderation;
 using Crosstalk.Platforms.Twitch;
 using Crosstalk.Platforms.YouTube;
 
@@ -19,10 +20,12 @@ public sealed class ModerationActions
     readonly CredentialStore _store;
     readonly SettingsStore _settings;
     readonly ModerationStore _blocklist;
+    readonly IdentityStore _identities;
     readonly RelayLog _log;
 
-    public ModerationActions(TwitchApi twitch, YouTubeApi youtube, CredentialStore store, SettingsStore settings, ModerationStore blocklist, RelayLog log)
+    public ModerationActions(TwitchApi twitch, YouTubeApi youtube, CredentialStore store, SettingsStore settings, ModerationStore blocklist, IdentityStore identities, RelayLog log)
     {
+        _identities = identities;
         _twitch = twitch;
         _youtube = youtube;
         _store = store;
@@ -40,11 +43,13 @@ public sealed class ModerationActions
         {
             case "block":
                 _blocklist.Block(req.Platform, req.AuthorId, name, null, "dock");
+                if (_identities.Counterpart(req.Platform, req.AuthorId) is { } twin) _blocklist.Block(twin.Platform, twin.Id, twin.Name, null, "dock (linked account)");
                 outcome = $"{name} is blocked from the relay on all platforms";
                 break;
             case "unblock":
                 _blocklist.UnblockOnPlatform(req.Platform, req.AuthorId, name);
                 _blocklist.Unblock(name);
+                if (_identities.Counterpart(req.Platform, req.AuthorId) is { } other) { _blocklist.UnblockOnPlatform(other.Platform, other.Id, other.Name); _blocklist.Unblock(other.Name); }
                 outcome = $"{name} is no longer blocked from the relay";
                 break;
             case "timeout":

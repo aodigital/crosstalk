@@ -1,6 +1,7 @@
 using Crosstalk.Alerts;
 using Crosstalk.Automation;
 using Crosstalk.Desktop;
+using Crosstalk.Moderation;
 using Crosstalk.Updates;
 using System.Net;
 using System.Text.Json;
@@ -25,6 +26,7 @@ public static class ApiEndpoints
     public sealed record InjectRequest(Platform Platform, string Author, string Text, bool IsModerator = false, bool IsBroadcaster = false, MessageKind? Kind = null, string? Detail = null);
     public sealed record SayRequest(string Text, Platform[]? Platforms);
     public sealed record DiscordRequest(string? WebhookUrl);
+    public sealed record FilterTestRequest(string? Text, bool Subscriber);
 
     static string DefaultDetail(MessageKind kind) => kind switch
     {
@@ -202,6 +204,9 @@ public static class ApiEndpoints
                 s.AutoStopDelayMinutes = incoming.AutoStopDelayMinutes;
                 s.AutoDetectYouTube = incoming.AutoDetectYouTube;
                 if (incoming.Alerts is not null) s.Alerts = incoming.Alerts with { };
+                if (incoming.Filters is not null) s.Filters = incoming.Filters with { };
+                s.MirrorBans = incoming.MirrorBans;
+                s.AllowLinkCommand = incoming.AllowLinkCommand;
             });
             return Results.Ok(saved);
         });
@@ -277,6 +282,14 @@ public static class ApiEndpoints
             return Results.Ok(mod.BlockName(name, "settings page"));
         });
         api.MapDelete("/blocklist/{idOrName}", (string idOrName, ModerationStore mod) => Results.Ok(new { removed = mod.Unblock(idOrName) }));
+
+        api.MapGet("/identities", (IdentityStore ids) => Results.Ok(ids.All()));
+        api.MapDelete("/identities/{id}", (string id, IdentityStore ids) => Results.Ok(new { removed = ids.Unlink(id) }));
+        api.MapPost("/filters/test", (FilterTestRequest req, SettingsStore settings) =>
+        {
+            var msg = new ChatMessage(Platform.Twitch, "test", "test:x", "tester", req.Text ?? "", DateTimeOffset.UtcNow, Badges: req.Subscriber ? ["subscriber"] : null);
+            return Results.Ok(new { hit = ChatFilter.Check(msg, settings.Get().Filters) });
+        });
 
         api.MapGet("/diagnostics", (DiagnosticsReport diag) => Results.Text(diag.Build(), "text/plain; charset=utf-8"));
         api.MapPost("/diagnostics/open-folder", (DiagnosticsReport diag) => { diag.OpenLogFolder(); return Results.Ok(); });
