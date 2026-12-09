@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Crosstalk</AssemblyName>
     <RootNamespace>Crosstalk</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <Authors>AO Digital</Authors>
     <Company>AO Digital</Company>
     <Copyright>Copyright (c) 2026 AO Digital. MIT licence with Commons Clause.</Copyright>
