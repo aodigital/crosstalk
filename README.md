@@ -181,3 +181,11 @@ The browser UI talks only to `127.0.0.1`. The server talks only to `id.twitch.tv
 Never commit tokens. `.gitignore` excludes the usual suspects and `.githooks/pre-commit` refuses
 any staged file that looks like it contains a GitHub token. Run `git config core.hooksPath .githooks`
 after cloning.
+
+## Licence
+
+Crosstalk is free to use, modify and share, for personal and commercial streaming alike, under the
+MIT licence with the [Commons Clause](https://commonsclause.com/) condition (see `LICENSE`). The
+one thing the clause removes is the right to sell it: you may not charge for copies, for a hosted
+version, or for a product whose value comes substantially from Crosstalk. Because of that condition
+it is source-available rather than open source in the OSI sense.

@@ -9,6 +9,9 @@
     <AssemblyName>Crosstalk</AssemblyName>
     <RootNamespace>Crosstalk</RootNamespace>
     <Version>0.3.1</Version>
+    <Authors>AO Digital</Authors>
+    <Company>AO Digital</Company>
+    <Copyright>Copyright (c) 2026 AO Digital. MIT licence with Commons Clause.</Copyright>
     <Product>Crosstalk</Product>
     <Description>Relays live chat between Twitch and YouTube using the streamer's own API credentials.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
