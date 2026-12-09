@@ -10,6 +10,13 @@ the author money or breaks for everyone at once. Each streamer registers their o
 application and their own Google Cloud project; Crosstalk's setup wizard walks them through
 both, step by step, inside the app.
 
+**Download:** grab `Crosstalk-vX.Y.Z-win-x64.zip` from the
+[latest release](https://github.com/aodigital/crosstalk/releases/latest), unzip it anywhere and run
+`Crosstalk.exe`. Windows 10/11, 64-bit, nothing else to install. The exe is not code-signed yet, so
+SmartScreen shows "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
+This is an early build under live testing; please report anything odd as a GitHub issue with the
+output of **Copy diagnostics** from the dashboard.
+
 ## Status
 
 Feature-complete for a first round of real-stream testing. Working today:
