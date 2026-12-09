@@ -428,9 +428,9 @@
     const pill = (label, st) => {
       const cls = st.state === 'Connected' ? 'ok' : (st.state === 'Connecting' || st.state === 'Reconnecting' || st.state === 'Idle') ? 'warn' : (st.state === 'Stopped' ? '' : 'bad');
       const extra = st.state === 'Connected' ? ` · ${st.messagesReceived} msgs` : st.detail ? ` · ${esc(st.detail)}` : '';
-      return `<span class="pill" title="${esc(st.detail || '')}"><span class="dot ${cls}"></span>${label} chat: ${esc(st.state)}${extra}</span>`;
+      return `<span class="pill" title="${esc(st.detail || '')}"><span class="dot ${cls}"></span>${label}: ${esc(st.state)}${extra}</span>`;
     };
-    return pill('Twitch', r.twitch) + pill('YouTube', r.youTube) + pill('Ban sync', r.twitchModeration) + (state.settings.autoStart ? pill('Auto start', state.autoStart) : '');
+    return pill('Twitch chat', r.twitch) + pill('YouTube chat', r.youTube) + pill('Ban sync', r.twitchModeration) + (state.settings.autoStart ? pill('Auto start', state.autoStart) : '');
   }
   function updateDashboardLive() {
     const r = state.relay;
@@ -616,6 +616,14 @@
           <label class="field"><span>Daily limit on your Google project (default 10,000; raise only if Google granted more)</span><input type="number" id="qLimit" min="1000" step="100" value="${s.quotaLimit}"></label>
           <label class="field"><span>Reserve: never spend below this</span><input type="number" id="qReserve" min="0" step="50" value="${s.quotaReserve}"></label>
           <label class="field"><span>Conserve below: only relay mentions of the streamer under this</span><input type="number" id="qConserve" min="0" step="50" value="${s.conserveBelow}"></label>
+          <details style="margin-top:8px"><summary class="small" style="cursor:pointer">Need more than 10,000 units a day?</summary>
+            <div class="small muted" style="margin-top:8px;line-height:1.5">
+              <p style="margin:0 0 6px">10,000 units is about 470 messages relayed to YouTube per day, which is plenty for most streams, and the Conserve mode stretches it further. Only ask for more if you see Conserve or Exhausted most days.</p>
+              <p style="margin:0 0 6px"><strong>1.</strong> Check real usage on Google's side: <a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noopener">YouTube Data API v3 → Quotas</a> in the Cloud console, with your Crosstalk project selected. The row that matters is <em>Queries per day</em>.</p>
+              <p style="margin:0 0 6px"><strong>2.</strong> Google only raises it after a short review. Fill in the <a href="https://support.google.com/youtube/contact/yt_api_form" target="_blank" rel="noopener">YouTube API Services quota extension form</a>. Describe Crosstalk honestly: a chat relay running on your own PC that reads your live chat and posts cross-platform messages into it, used by you alone, no data stored or shared. Mention your channel and the daily units you actually need.</p>
+              <p style="margin:0"><strong>3.</strong> Expect anywhere from a few days to a few weeks. When Google confirms the new limit, enter it in <em>Daily limit</em> above so Crosstalk's counter matches.</p>
+            </div>
+          </details>
         </div>
         <div class="card">
           <h2>Relay blocklist</h2>

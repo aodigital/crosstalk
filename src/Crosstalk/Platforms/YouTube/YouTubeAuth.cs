@@ -56,7 +56,6 @@ public sealed class YouTubeAuth
             ["code_challenge_method"] = "S256",
             ["access_type"] = "offline",
             ["prompt"] = "consent",
-            ["include_granted_scopes"] = "true",
         };
         return AuthEndpoint + "?" + string.Join('&', q.Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
     }
