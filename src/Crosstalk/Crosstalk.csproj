@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Crosstalk</AssemblyName>
     <RootNamespace>Crosstalk</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Product>Crosstalk</Product>
     <Description>Relays live chat between Twitch and YouTube using the streamer's own API credentials.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

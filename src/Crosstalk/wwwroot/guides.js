@@ -135,7 +135,7 @@ window.GUIDES = {
           'If <strong>Publish app</strong> is greyed out, open the <strong>Branding</strong> page, fill in every field marked required (app name, support email, developer contact email), <strong>Save</strong>, and try again.',
           'Why publish? While the status is <em>Testing</em>, Google signs the app out every 7 days and only people listed as test users can sign in at all. Published, the login stays valid until you revoke it.',
           'The <em>OAuth user cap</em> of 100 is a lifetime count of Google accounts that sign in to this project. One channel, or even a few, is nowhere near it.',
-          'Because the app is <em>unverified</em>, Google shows a warning when you sign in. That is expected: it is your own project and you are its only user. You do <strong>not</strong> need the Verification centre, a logo, or a privacy policy.',
+          'The app stays <em>unverified</em>, and that is fine: it is your own project and you are its only user. You do <strong>not</strong> need the Verification centre, a logo, or a privacy policy. Google skips its unverified-app warning for the account that owns the project; only a different Google account (a separate bot channel, say) sees it.',
           'You can leave <strong>Data access</strong> empty. Crosstalk asks for exactly the one YouTube permission it needs when you sign in. Adding it there as well does no harm.',
         ],
         links: [
@@ -167,7 +167,7 @@ window.GUIDES = {
         id: 'yt-auth',
         title: 'Sign in with Google',
         time: '1 min',
-        image: 'google-unverified.png',
+        image: 'google-consent.png',
         form: 'youtubeAuth',
         intro: 'Links your project to a YouTube account. Crosstalk will be able to read live chat, post messages to it, and find your active broadcast. Nothing else.',
         steps: [
@@ -175,7 +175,7 @@ window.GUIDES = {
           'If you use a bot channel, make it a moderator of your chat so slow mode and member-only settings do not block it: YouTube Studio → Settings → Community → Moderators. Note that <em>Auto-detect</em> on the Dashboard only works when signed in as the streaming channel; with a bot, paste the stream URL instead.',
           'Click <strong>Sign in with Google</strong> below. A Google page opens in a new tab.',
           'Choose the account. If it manages more than one channel, Google asks which one; pick the channel that should post.',
-          'You will see <em>"Google hasn\'t verified this app"</em>. Click <strong>Advanced</strong>, then <strong>Go to Crosstalk (unsafe)</strong>. This is the expected warning for a personal, unverified project.',
+          'Signing in as the Google account that owns the project goes straight to the permission page. Any other account first sees <em>Google has not verified this app</em>: click <strong>Advanced</strong>, then <strong>Go to Crosstalk (unsafe)</strong>. That warning is normal for a personal project that was never submitted for verification.',
           'Tick the box for managing your YouTube account and click <strong>Continue</strong>.',
           'The tab turns into a Crosstalk page saying <em>Done</em>. Close it and come back here.',
           'You can revoke this at any time from your Google account\'s third-party access page.',

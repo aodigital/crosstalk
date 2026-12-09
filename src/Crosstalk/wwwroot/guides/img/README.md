@@ -17,4 +17,5 @@ Update the `verified` date in `guides.js` whenever the screenshots or the steps 
 | google-publish.png | Audience page with the Publish app button and "In production" status |
 | google-create-client.png | Create OAuth client with Application type = Desktop app |
 | google-client-created.png | The "OAuth client created" dialog showing Client ID and Client secret |
-| google-unverified.png | The "Google hasn't verified this app" screen with Advanced -> Go to Crosstalk highlighted |
+| google-consent.png | Google's permission page for Crosstalk listing only the YouTube permission, with Continue/Allow visible |
+| google-unverified.png | Optional, not shown by any step: the "Google hasn't verified this app" screen (only non-owner accounts see it) |
