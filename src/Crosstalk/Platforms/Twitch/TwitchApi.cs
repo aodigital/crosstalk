@@ -102,6 +102,23 @@ public sealed class TwitchApi
         if (!res.IsSuccessStatusCode) throw new TwitchApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct), "delete the message");
     }
 
+    /// <summary>stream.online and stream.offline for the channel. No scope needed beyond a valid user token.</summary>
+    public async Task SubscribeStreamStatusAsync(string broadcasterId, string sessionId, CancellationToken ct)
+    {
+        await SubscribeAsync(TwitchIdentity.Broadcaster, "stream.online", "1", new { broadcaster_user_id = broadcasterId }, sessionId, ct);
+        await SubscribeAsync(TwitchIdentity.Broadcaster, "stream.offline", "1", new { broadcaster_user_id = broadcasterId }, sessionId, ct);
+    }
+
+    /// <summary>Is the channel live right now? One cheap Helix call.</summary>
+    public async Task<bool> IsLiveAsync(string broadcasterId, CancellationToken ct)
+    {
+        using var req = await BuildAsync(TwitchIdentity.Broadcaster, HttpMethod.Get, "/streams?user_id=" + Uri.EscapeDataString(broadcasterId), ct);
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        res.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.GetProperty("data").GetArrayLength() > 0;
+    }
+
     /// <summary>Subs, resubs, gifts, raids and other chat notices, delivered to the same reader as chat.</summary>
     public Task SubscribeChatNotificationsAsync(TwitchIdentity reader, string broadcasterId, string sessionId, CancellationToken ct)
     {

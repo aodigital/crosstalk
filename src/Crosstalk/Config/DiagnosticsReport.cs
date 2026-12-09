@@ -92,6 +92,7 @@ public sealed partial class DiagnosticsReport
     /// <summary>Blanks anything shaped like a credential. Over-redacting a harmless id is fine; leaking a token is not.</summary>
     public static string Redact(string text)
     {
+        text = DiscordWebhook().Replace(text, "discord.com/api/webhooks/[redacted]");
         text = GoogleSecret().Replace(text, "GOCSPX-[redacted]");
         text = GoogleAccessToken().Replace(text, "ya29.[redacted]");
         text = BearerToken().Replace(text, "$1[redacted]");
@@ -105,6 +106,9 @@ public sealed partial class DiagnosticsReport
     static string Describe(SourceStatus s) => $"{s.State}{(s.Detail is null ? "" : $" ({s.Detail})")}; {s.MessagesReceived} messages{(s.LastMessageAt is { } t ? $", last {t.ToLocalTime():HH:mm:ss}" : "")}";
 
     static string Fmt(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes}m" : $"{t.Minutes}m {t.Seconds}s";
+
+    [GeneratedRegex(@"discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]+", RegexOptions.IgnoreCase)]
+    private static partial Regex DiscordWebhook();
 
     [GeneratedRegex(@"GOCSPX-[A-Za-z0-9_\-]+")]
     private static partial Regex GoogleSecret();

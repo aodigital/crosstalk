@@ -1,3 +1,5 @@
+using Crosstalk.Alerts;
+using Crosstalk.Automation;
 using Crosstalk.Desktop;
 using Crosstalk.Updates;
 using System.Net;
@@ -22,6 +24,7 @@ public static class ApiEndpoints
     public sealed record UrlRequest(string Url);
     public sealed record InjectRequest(Platform Platform, string Author, string Text, bool IsModerator = false, bool IsBroadcaster = false, MessageKind? Kind = null, string? Detail = null);
     public sealed record SayRequest(string Text, Platform[]? Platforms);
+    public sealed record DiscordRequest(string? WebhookUrl);
 
     static string DefaultDetail(MessageKind kind) => kind switch
     {
@@ -44,8 +47,11 @@ public static class ApiEndpoints
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/status", (CredentialStore store, SettingsStore settings, QuotaMeter quota, RelayEngine relay, AppOptions opt, UpdateChecker updates) => Results.Ok(new
+        api.MapGet("/status", (CredentialStore store, SettingsStore settings, QuotaMeter quota, RelayEngine relay, AppOptions opt, UpdateChecker updates, StreamWatcher watcher) => Results.Ok(new
         {
+            autoStart = watcher.Status,
+            lastSession = relay.LastSession,
+            session = relay.GetState().Running ? relay.CurrentSession : null,
             version = AppVersion.Current,
             update = updates.Current,
             startup = new { supported = StartupRegistration.IsSupported, enabled = StartupRegistration.IsEnabled() },
@@ -191,6 +197,11 @@ public static class ApiEndpoints
                 s.AnnounceEvents = incoming.AnnounceEvents;
                 s.EventFormat = incoming.EventFormat;
                 if (incoming.Overlay is not null) s.Overlay = incoming.Overlay with { };
+                s.AutoStart = incoming.AutoStart;
+                s.AutoStop = incoming.AutoStop;
+                s.AutoStopDelayMinutes = incoming.AutoStopDelayMinutes;
+                s.AutoDetectYouTube = incoming.AutoDetectYouTube;
+                if (incoming.Alerts is not null) s.Alerts = incoming.Alerts with { };
             });
             return Results.Ok(saved);
         });
@@ -228,6 +239,24 @@ public static class ApiEndpoints
         });
 
         api.MapGet("/overlay", (SettingsStore settings) => Results.Ok(settings.Get().Overlay));
+
+        // ---------------- Stream summaries ----------------
+        api.MapGet("/sessions", (SessionStore sessions) => Results.Ok(sessions.List()));
+        api.MapGet("/sessions/{id}", (string id, SessionStore sessions) => sessions.Get(id) is { } s ? Results.Ok(s) : Error("No such stream summary.", 404));
+        api.MapGet("/sessions/{id}/csv", (string id, SessionStore sessions) => sessions.Get(id) is { } s
+            ? Results.File(System.Text.Encoding.UTF8.GetBytes(SessionStats.Csv(s)), "text/csv", $"crosstalk-stream-{s.Id}.csv")
+            : Error("No such stream summary.", 404));
+
+        // ---------------- Discord alerts ----------------
+        api.MapPut("/discord", (DiscordRequest req, CredentialStore store) =>
+        {
+            var url = req.WebhookUrl?.Trim();
+            if (!DiscordAlerts.LooksLikeWebhook(url)) return Error("That does not look like a Discord webhook URL. It starts with https://discord.com/api/webhooks/ and comes from the channel's Integrations settings.");
+            store.Update(c => c.DiscordWebhookUrl = url);
+            return Results.Ok(store.Status().Discord);
+        });
+        api.MapDelete("/discord", (CredentialStore store) => { store.Update(c => c.DiscordWebhookUrl = null); return Results.Ok(store.Status().Discord); });
+        api.MapPost("/discord/test", (DiscordAlerts alerts, CancellationToken ct) => Try(async () => { await alerts.SendTestAsync(ct); return Results.Ok(new { ok = true }); }));
 
         // ---------------- Desktop / updates ----------------
         api.MapPut("/startup", (StartupRequest req) =>

@@ -5,6 +5,7 @@ namespace Crosstalk.Tests;
 public class DiagnosticsTests
 {
     [Theory]
+    [InlineData("hook https://discord.com/api/webhooks/123456789012/AbC-dEf_123 end", "hook https://discord.com/api/webhooks/[redacted] end")]
     [InlineData("secret GOCSPX-abc123_DEF-456 here", "secret GOCSPX-[redacted] here")]
     [InlineData("token ya29.a0AfH6SMBxyz-123_456.abc end", "token ya29.[redacted] end")]
     [InlineData("Authorization: Bearer abcDEF123.456-xyz", "Authorization: Bearer [redacted]")]

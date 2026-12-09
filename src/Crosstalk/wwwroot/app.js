@@ -72,6 +72,7 @@
     if (view === 'setup') renderSetup();
     else if (view === 'dashboard') renderDashboard();
     else if (view === 'overlay') renderOverlay();
+    else if (view === 'streams') renderStreams();
     else renderSettings();
   }
 
@@ -357,6 +358,10 @@
           <div class="result" id="chatRes"></div>
         </div>
         <div class="card">
+          <h2>${r.running ? 'This stream so far' : 'Last stream'}</h2>
+          ${sessionBlock(r.running ? state.session : state.lastSession)}
+        </div>
+        <div class="card">
           <h2>Overlay for OBS</h2>
           <p class="small muted">Add a Browser Source in OBS with this URL. Suggested size 420 × 700. Options: <code>?max=12</code> lines, <code>&amp;ttl=60</code> seconds before a line fades (0 = never).</p>
           <div class="row"><input type="text" readonly value="${esc(state.overlayUrl)}" id="ovl"><button class="btn sm" id="copyOvl">Copy</button><a class="btn sm" href="${esc(state.overlayUrl)}" target="_blank" rel="noopener">Preview</a></div>
@@ -425,7 +430,7 @@
       const extra = st.state === 'Connected' ? ` · ${st.messagesReceived} msgs` : st.detail ? ` · ${esc(st.detail)}` : '';
       return `<span class="pill" title="${esc(st.detail || '')}"><span class="dot ${cls}"></span>${label} chat: ${esc(st.state)}${extra}</span>`;
     };
-    return pill('Twitch', r.twitch) + pill('YouTube', r.youTube) + pill('Ban sync', r.twitchModeration);
+    return pill('Twitch', r.twitch) + pill('YouTube', r.youTube) + pill('Ban sync', r.twitchModeration) + (state.settings.autoStart ? pill('Auto start', state.autoStart) : '');
   }
   function updateDashboardLive() {
     const r = state.relay;
@@ -461,6 +466,45 @@
     es = new EventSource('/api/events');
     es.onmessage = ev => { try { const e = JSON.parse(ev.data); if (e.seq > logSeq) appendLog(e); } catch {} };
     es.onerror = () => { es.close(); setTimeout(connectEvents, 3000); };
+  }
+
+  // ---------- STREAM SUMMARIES ----------
+  function sessionBlock(s) {
+    if (!s) return '<p class="small muted">Nothing yet. A summary appears here after each relay run, and under Streams for earlier ones.</p>';
+    const when = new Date(s.startedAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const stat = (v, l) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+    return `
+      <p class="small muted" style="margin:0 0 8px">${esc(when)} · ${s.minutes} min${s.shadowMode ? ' · shadow mode' : ''}</p>
+      <div class="row">
+        ${stat(s.twitchIn + s.youTubeIn, 'messages in')}
+        ${stat(s.shadowMode ? s.shadowed : s.relayedToTwitch + s.relayedToYouTube, s.shadowMode ? 'would relay' : 'relayed')}
+        ${stat(s.dropped, 'dropped')}
+        ${stat(s.quotaUnitsUsed, 'YT units')}
+        ${stat(s.uniqueChatters, 'chatters')}
+      </div>
+      ${s.topChatters && s.topChatters.length ? `<p class="small muted" style="margin:8px 0 0">Top chatters: ${s.topChatters.slice(0, 5).map(c => `<strong>${esc(c.name)}</strong> <span class="muted">(${c.platform === 'YouTube' ? 'YT' : 'TW'})</span> ${c.messages}`).join(' · ')}</p>` : ''}`;
+  }
+  async function renderStreams() {
+    main.innerHTML = '<h1>Streams</h1><p class="lead">One summary per relay run: what came in, what went through, what it cost. Kept for the last 60 runs.</p><div id="streamList" class="muted small">Loading…</div>';
+    let list = [];
+    try { list = await api('GET', '/sessions'); } catch (e) { $('#streamList').textContent = e.message; return; }
+    if (state.relay.running && state.session) list = [{ ...state.session, live: true }, ...list];
+    if (list.length === 0) { $('#streamList').innerHTML = '<div class="card"><p class="small muted">No runs yet. Start the relay, stream, stop it, and the summary lands here.</p></div>'; return; }
+    const kv = (obj) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span class="pill">${esc(k)} · ${v}</span>`).join(' ') || '<span class="muted">none</span>';
+    $('#streamList').innerHTML = list.map(s => `
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h2 style="margin:0">${new Date(s.startedAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} ${s.live ? '<span class="pill"><span class="dot ok"></span>live now</span>' : ''}</h2>
+          ${s.live ? '' : `<a class="btn sm" href="/api/sessions/${encodeURIComponent(s.id)}/csv">Download CSV</a>`}
+        </div>
+        ${sessionBlock(s)}
+        <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">Details</summary>
+          <p class="small" style="margin:8px 0 4px"><strong>Relayed:</strong> ${s.relayedToYouTube} to YouTube · ${s.relayedToTwitch} to Twitch · ${s.shadowed} shadowed</p>
+          <p class="small" style="margin:4px 0"><strong>Dropped because:</strong> ${kv(s.dropReasons)}</p>
+          <p class="small" style="margin:4px 0"><strong>Events:</strong> ${kv(s.events)}</p>
+          <p class="small" style="margin:4px 0"><strong>Top chatters:</strong> ${(s.topChatters || []).map(c => `<span class="pill">${esc(c.platform === 'YouTube' ? 'YT' : 'TW')} ${esc(c.name)} · ${c.messages}</span>`).join(' ') || '<span class="muted">none</span>'}</p>
+        </details>
+      </div>`).join('');
   }
 
   // ---------- OVERLAY & DOCK ----------
@@ -580,6 +624,27 @@
           <div id="blockList" class="small" style="margin-top:10px"></div>
         </div>
         <div class="card">
+          <h2>Automation</h2>
+          <label class="check"><input type="checkbox" id="autoStart" ${s.autoStart ? 'checked' : ''}><span>Start the relay when the Twitch stream goes live <small>Uses Twitch's free live/offline signal. Also looks for the YouTube broadcast a few times (50 units per look) so its chat is selected without a click.</small></span></label>
+          <label class="check"><input type="checkbox" id="autoStop" ${s.autoStop ? 'checked' : ''}><span>Stop the relay after the Twitch stream ends</span></label>
+          <label class="field" style="max-width:220px"><span>Wait before stopping (minutes)</span><input type="number" id="autoStopDelay" min="0" max="120" value="${s.autoStopDelayMinutes}"></label>
+          <label class="check"><input type="checkbox" id="autoYt" ${s.autoDetectYouTube ? 'checked' : ''}><span>Look for the YouTube broadcast on auto start</span></label>
+          <p class="small muted">Status: <strong>${esc(state.autoStart.state)}</strong>${state.autoStart.detail ? ' · ' + esc(state.autoStart.detail) : ''}</p>
+        </div>
+        <div class="card">
+          <h2>Discord alerts</h2>
+          <p class="small muted">Crosstalk posts to a Discord channel when something needs you mid-stream: a chat reader that cannot reconnect, a sign-in that expired, quota running low. Make a webhook in Discord: channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.</p>
+          ${c.discord.configured
+            ? `<div class="row"><span class="pill"><span class="dot ok"></span>Webhook saved (${esc(c.discord.hint)})</span><button class="btn sm" id="discordTest">Send a test</button><button class="btn danger sm" id="discordRemove">Remove</button></div>`
+            : `<div class="row"><input type="password" id="discordUrl" placeholder="https://discord.com/api/webhooks/…" style="flex:1"><button class="btn primary" id="discordSave">Save</button></div>`}
+          <div style="margin-top:10px">
+            <label class="check"><input type="checkbox" id="alDisc" ${s.alerts.disconnects ? 'checked' : ''}><span>Reader down for over a minute, sign-in expired, YouTube chat ended</span></label>
+            <label class="check"><input type="checkbox" id="alQuota" ${s.alerts.quota ? 'checked' : ''}><span>YouTube quota low or used up</span></label>
+            <label class="check"><input type="checkbox" id="alSummary" ${s.alerts.summary ? 'checked' : ''}><span>Stream summary when the relay stops</span></label>
+            <label class="check"><input type="checkbox" id="alStart" ${s.alerts.startStop ? 'checked' : ''}><span>Relay started / stopped</span></label>
+          </div>
+        </div>
+        <div class="card">
           <h2>This computer</h2>
           <label class="check"><input type="checkbox" id="startWithWindows" ${state.startup.enabled ? 'checked' : ''} ${state.startup.supported ? '' : 'disabled'}><span>Start Crosstalk with Windows <small>${state.startup.supported ? 'Starts hidden in the tray at sign-in. Remove it any time from Task Manager > Startup apps.' : 'Available when running the published Crosstalk.exe.'}</small></span></label>
           <label class="check"><input type="checkbox" id="checkUpdates" ${s.checkForUpdates ? 'checked' : ''}><span>Check for updates <small>Asks GitHub for the newest release every few hours. Nothing is downloaded automatically.</small></span></label>
@@ -610,6 +675,22 @@
         toast('Settings saved', 'ok'); await refresh();
       } catch (e) { toast(e.message, 'bad'); }
     };
+    $('#autoStart').onchange = e => saveSettings({ autoStart: e.target.checked }).then(() => toast(e.target.checked ? 'Crosstalk will start the relay when Twitch goes live' : 'Auto start off', 'ok')).catch(err => toast(err.message, 'bad'));
+    $('#autoStop').onchange = e => saveSettings({ autoStop: e.target.checked });
+    $('#autoStopDelay').onchange = e => saveSettings({ autoStopDelayMinutes: +e.target.value });
+    $('#autoYt').onchange = e => saveSettings({ autoDetectYouTube: e.target.checked });
+    const alertPatch = patch => saveSettings({ alerts: { ...state.settings.alerts, ...patch } }).catch(err => toast(err.message, 'bad'));
+    $('#alDisc').onchange = e => alertPatch({ disconnects: e.target.checked });
+    $('#alQuota').onchange = e => alertPatch({ quota: e.target.checked });
+    $('#alSummary').onchange = e => alertPatch({ summary: e.target.checked });
+    $('#alStart').onchange = e => alertPatch({ startStop: e.target.checked });
+    const dSave = $('#discordSave'); if (dSave) dSave.onclick = async () => {
+      try { await api('PUT', '/discord', { webhookUrl: $('#discordUrl').value }); toast('Webhook saved', 'ok'); await refresh(); } catch (e) { toast(e.message, 'bad'); }
+    };
+    const dTest = $('#discordTest'); if (dTest) dTest.onclick = async () => {
+      dTest.disabled = true; try { await api('POST', '/discord/test'); toast('Sent. Check the Discord channel.', 'ok'); } catch (e) { toast(e.message, 'bad'); } dTest.disabled = false;
+    };
+    const dRemove = $('#discordRemove'); if (dRemove) dRemove.onclick = async () => { if (confirm('Remove the saved Discord webhook?')) { await api('DELETE', '/discord'); await refresh(); } };
     $('#startWithWindows').onchange = async e => {
       try { const r = await api('PUT', '/startup', { enabled: e.target.checked }); state.startup = r; toast(r.enabled ? 'Crosstalk will start with Windows' : 'Removed from Windows startup', 'ok'); }
       catch (err) { e.target.checked = !e.target.checked; toast(err.message, 'bad'); }

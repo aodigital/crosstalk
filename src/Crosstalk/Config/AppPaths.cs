@@ -11,6 +11,7 @@ public static class AppPaths
     public static string QuotaFile => Path.Combine(DataDir, "quota.json");
     public static string LogDir => Path.Combine(DataDir, "logs");
     public static string ModerationFile => Path.Combine(DataDir, "moderation.json");
+    public static string SessionsDir => Path.Combine(DataDir, "sessions");
 
     public static void EnsureDirs() => Directory.CreateDirectory(DataDir);
 }

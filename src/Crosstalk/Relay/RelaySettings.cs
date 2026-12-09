@@ -22,6 +22,17 @@ public sealed class RelaySettings
 
     public OverlaySettings Overlay { get; set; } = new();
 
+    // ---- Automation ----
+    /// <summary>Start the relay when Twitch reports the channel live (free EventSub events); stop it after the stream ends.</summary>
+    public bool AutoStart { get; set; } = false;
+    public bool AutoStop { get; set; } = true;
+    /// <summary>Grace period after stream.offline before stopping, so a dropped encoder does not end the session.</summary>
+    public int AutoStopDelayMinutes { get; set; } = 5;
+    /// <summary>On auto start, look for the YouTube broadcast a few times (50 units per look) so its chat gets selected.</summary>
+    public bool AutoDetectYouTube { get; set; } = true;
+
+    public Crosstalk.Alerts.AlertSettings Alerts { get; set; } = new();
+
     public bool DropCommands { get; set; } = true;
     public bool DropEmoteOnly { get; set; } = true;
     public bool DropDuplicates { get; set; } = true;
@@ -50,6 +61,7 @@ public sealed class RelaySettings
         var copy = (RelaySettings)MemberwiseClone();
         copy.IgnoredAuthors = (string[])IgnoredAuthors.Clone();
         copy.Overlay = Overlay with { };
+        copy.Alerts = Alerts with { };
         return copy;
     }
 
@@ -58,6 +70,8 @@ public sealed class RelaySettings
         Format = string.IsNullOrWhiteSpace(Format) ? "[{platform}] {author}: {text}" : Format.Trim();
         EventFormat = string.IsNullOrWhiteSpace(EventFormat) ? "[{platform}] ★ {author} {event}{text}" : EventFormat.Trim();
         Overlay ??= new OverlaySettings();
+        Alerts ??= new Crosstalk.Alerts.AlertSettings();
+        AutoStopDelayMinutes = Math.Clamp(AutoStopDelayMinutes, 0, 120);
         Overlay.Normalise();
         MaxMessageLength = Math.Clamp(MaxMessageLength, 20, 500);
         QuotaLimit = Math.Max(QuotaLimit, 1_000);

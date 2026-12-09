@@ -1,4 +1,6 @@
+using Crosstalk.Alerts;
 using Crosstalk.Api;
+using Crosstalk.Automation;
 using Crosstalk.Config;
 using Crosstalk.Credentials;
 using Crosstalk.Desktop;
@@ -61,11 +63,16 @@ builder.Services.AddSingleton<YouTubeAuth>();
 builder.Services.AddSingleton<YouTubeApi>();
 builder.Services.AddSingleton<ModerationStore>();
 builder.Services.AddSingleton<ModerationActions>();
+builder.Services.AddSingleton<SessionStore>();
 builder.Services.AddSingleton<TwitchModerationSource>();
 builder.Services.AddSingleton<TwitchChatSource>();
 builder.Services.AddSingleton<YouTubeChatSource>();
 builder.Services.AddSingleton<RelayEngine>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RelayEngine>());
+builder.Services.AddSingleton<StreamWatcher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<StreamWatcher>());
+builder.Services.AddSingleton<DiscordAlerts>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DiscordAlerts>());
 builder.Services.AddSingleton<UpdateChecker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateChecker>());
 

@@ -38,6 +38,15 @@ Feature-complete for a first round of real-stream testing. Working today:
   cheers, subs, resubs, gifted subs and raids from Twitch. They show on the overlay and dock and,
   when enabled, are announced in the other platform's chat with a configurable template.
 - `!both text`: the streamer or a moderator says something in both chats at once.
+- Auto start and stop: with "Start automatically" on, Crosstalk starts the relay when Twitch
+  reports the channel live (free `stream.online` / `stream.offline` events), looks for the YouTube
+  broadcast a few times so its chat gets selected, and stops a few minutes after the stream ends.
+- Discord alerts: an optional webhook gets a message when a chat reader has been down for over a
+  minute, a sign-in expired, the YouTube chat ended, quota runs low, and (optionally) when the relay
+  starts or stops. The webhook URL is stored encrypted with the other credentials.
+- Stream summaries: every relay run ends with a summary (messages per platform, relayed, dropped and
+  why, events, top chatters, quota spent), shown on the dashboard, kept under Streams with CSV
+  export, and posted to Discord if enabled.
 - Moderation sync: a ban or timeout on either platform puts that person on a shared blocklist so
   they are no longer relayed to the other side (Twitch via `channel.ban`/`channel.unban` EventSub
   events, YouTube via `userBannedEvent` in the chat stream). Moderators can also manage the list
@@ -101,6 +110,7 @@ Everything is under `%LOCALAPPDATA%\Crosstalk\`:
 | `settings.json` | Relay behaviour, filters, quota budget, selected YouTube live chat |
 | `quota.json` | YouTube units spent today (Pacific calendar day, matching Google's reset) |
 | `moderation.json` | The shared relay blocklist (bans mirrored from either platform, manual entries) |
+| `sessions\` | One JSON summary per relay run, last 60 kept |
 | `logs\` | One log file per day, kept for seven days |
 
 Delete the folder to reset the app completely.
@@ -131,6 +141,8 @@ src/Crosstalk/
   Platforms/YouTube/         PKCE loopback auth, Data API client (channel, broadcasts, send), streamList reader
   Relay/                     ChatMessage, settings, filter, echo suppressor, quota meter, blocklist, moderation actions, log, engine
   Desktop/                   tray icon, start-with-Windows, single instance, console toggle
+  Automation/                stream watcher: auto start/stop from Twitch live events
+  Alerts/                    Discord webhook alerts and the rules that decide them
   Updates/                   GitHub Releases update check
   Api/                       /api/* endpoints and the Google callback
   wwwroot/                   wizard + dashboard (index.html, app.js, guides.js), overlay.html, dock.html; embedded in the exe
@@ -140,7 +152,7 @@ scripts/publish.ps1          local release build
 
 The browser UI talks only to `127.0.0.1`. The server talks only to `id.twitch.tv`,
 `api.twitch.tv`, `eventsub.wss.twitch.tv`, `accounts.google.com`, `oauth2.googleapis.com`,
-`www.googleapis.com` and, for the update check (which can be turned off), `api.github.com`.
+`www.googleapis.com`, for the update check (which can be turned off) `api.github.com`, and, only if a webhook is saved, `discord.com`.
 
 ## Testing with a real streamer
 

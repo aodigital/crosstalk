@@ -23,6 +23,8 @@ public sealed class RelayEngine : BackgroundService
     readonly YouTubeChatSource _youtubeSource;
     readonly TwitchModerationSource _twitchModeration;
     readonly ModerationStore _moderation;
+    readonly SessionStore _sessions;
+    readonly SessionStats _stats = new();
     readonly ILogger<RelayEngine> _logger;
     readonly MessageFilter _filter = new();
     readonly EchoSuppressor _echo = new();
@@ -34,8 +36,9 @@ public sealed class RelayEngine : BackgroundService
     int _relayed, _dropped, _shadowed;
 
     public RelayEngine(SettingsStore settings, CredentialStore store, QuotaMeter quota, RelayLog log, TwitchApi twitch, YouTubeApi youtube,
-        TwitchChatSource twitchSource, YouTubeChatSource youtubeSource, TwitchModerationSource twitchModeration, ModerationStore moderation, ILogger<RelayEngine> logger)
+        TwitchChatSource twitchSource, YouTubeChatSource youtubeSource, TwitchModerationSource twitchModeration, ModerationStore moderation, SessionStore sessions, ILogger<RelayEngine> logger)
     {
+        _sessions = sessions;
         _settings = settings;
         _store = store;
         _quota = quota;
@@ -48,6 +51,11 @@ public sealed class RelayEngine : BackgroundService
         _moderation = moderation;
         _logger = logger;
     }
+
+    /// <summary>Raised after a run ends with its summary (Discord posts it, the dashboard shows it).</summary>
+    public event Action<SessionStats.Summary>? SessionEnded;
+    public SessionStats.Summary? LastSession { get; private set; }
+    public SessionStats.Summary CurrentSession => _stats.Snapshot(_quota.Current().Used);
 
     public sealed record State(bool Running, DateTimeOffset? StartedAt, int Relayed, int Dropped, int Shadowed, bool SourcesImplemented,
         SourceStatus Twitch, SourceStatus YouTube, SourceStatus TwitchModeration, int Blocked);
@@ -71,6 +79,7 @@ public sealed class RelayEngine : BackgroundService
             _relayed = _dropped = _shadowed = 0;
         }
         var s = _settings.Get();
+        _stats.Begin(s.ShadowMode, _quota.Current().Used);
         _log.Add("system", null, null, s.ShadowMode ? "Relay started in SHADOW mode: nothing will be posted." : "Relay started: messages will be posted.");
         _runTask = Task.WhenAll(
             RunSourceAsync(_twitchSource, token),
@@ -98,6 +107,11 @@ public sealed class RelayEngine : BackgroundService
         }
         cts.Dispose();
         _log.Add("system", null, null, "Relay stopped.");
+        var summary = _stats.End(_quota.Current().Used);
+        LastSession = summary;
+        _sessions.Save(summary);
+        _log.Add("system", null, null, SessionStats.OneLine(summary));
+        try { SessionEnded?.Invoke(summary); } catch (Exception ex) { _logger.LogDebug("SessionEnded handler failed: {Message}", ex.Message); }
     }
 
     Task RunSourceAsync(IChatSource source, CancellationToken ct) =>
@@ -128,11 +142,13 @@ public sealed class RelayEngine : BackgroundService
         if (_echo.IsEcho(msg, creds.UsesTwitchBot ? creds.TwitchBot.AccountId : null))
         {
             lock (_stateLock) _dropped++;
+            _stats.DroppedOne("echo of our own relay");
             _log.Add("drop", platformName, msg.AuthorName, msg.Text, "echo of our own relay");
             return "dropped: echo of our own relay";
         }
 
         _log.Add("in", platformName, msg.AuthorName, msg.Summary, msg.IsEvent ? msg.EventDetail : null, msg);
+        _stats.In(msg);
 
         if (TryHandleModCommand(msg, out var commandResult)) return commandResult;
         if (await TryHandleBothCommandAsync(msg, ct) is { } bothResult) return bothResult;
@@ -201,6 +217,7 @@ public sealed class RelayEngine : BackgroundService
         if (settings.ShadowMode)
         {
             lock (_stateLock) _shadowed++;
+            _stats.ShadowedOne();
             _log.Add("shadow", target.ToString(), msg.AuthorName, line, "would have been sent");
             return "shadow";
         }
@@ -220,6 +237,7 @@ public sealed class RelayEngine : BackgroundService
                 if (!result.Sent) return Fail(msg, target, result.DropReason ?? "Twitch dropped the message");
             }
             lock (_stateLock) _relayed++;
+            _stats.Relayed(target);
             _log.Add("sent", target.ToString(), msg.AuthorName, line);
             return "sent";
         }
@@ -303,6 +321,7 @@ public sealed class RelayEngine : BackgroundService
     string Drop(ChatMessage msg, string reason)
     {
         lock (_stateLock) _dropped++;
+        _stats.DroppedOne(reason);
         _log.Add("drop", msg.Platform.ToString(), msg.AuthorName, msg.Text, reason);
         return $"dropped: {reason}";
     }
@@ -310,6 +329,7 @@ public sealed class RelayEngine : BackgroundService
     string Fail(ChatMessage msg, Platform target, string reason)
     {
         lock (_stateLock) _dropped++;
+        _stats.DroppedOne("send failed");
         _logger.LogWarning("Relay to {Target} failed: {Reason}", target, reason);
         _log.Add("error", target.ToString(), msg.AuthorName, msg.Text, reason);
         return $"failed: {reason}";

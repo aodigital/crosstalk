@@ -46,7 +46,8 @@ public sealed class CredentialStore
     public CredentialStatus Status()
     {
         var s = Get();
-        return new CredentialStatus(Describe(s.Twitch, requiresSecret: false), Describe(s.TwitchBot, requiresSecret: false), Describe(s.YouTube, requiresSecret: true));
+        return new CredentialStatus(Describe(s.Twitch, requiresSecret: false), Describe(s.TwitchBot, requiresSecret: false), Describe(s.YouTube, requiresSecret: true),
+            new DiscordStatus(!string.IsNullOrWhiteSpace(s.DiscordWebhookUrl), string.IsNullOrWhiteSpace(s.DiscordWebhookUrl) ? null : "…" + s.DiscordWebhookUrl.Trim().TrimEnd('/')[^6..]));
     }
 
     static PlatformStatus Describe(PlatformCredentials c, bool requiresSecret) => new(
@@ -107,9 +108,12 @@ public sealed class CredentialSet
     /// <summary>The Google account that posts to YouTube: the streamer's own channel or a dedicated bot channel.</summary>
     public PlatformCredentials YouTube { get; set; } = new();
 
+    /// <summary>Optional Discord webhook for alerts. Anyone holding the URL can post to that channel, so it lives here, encrypted.</summary>
+    public string? DiscordWebhookUrl { get; set; }
+
     public bool UsesTwitchBot => TwitchBot.IsAuthorized && !string.IsNullOrEmpty(TwitchBot.AccountId);
 
-    public CredentialSet Clone() => new() { Twitch = Twitch.Clone(), TwitchBot = TwitchBot.Clone(), YouTube = YouTube.Clone() };
+    public CredentialSet Clone() => new() { Twitch = Twitch.Clone(), TwitchBot = TwitchBot.Clone(), YouTube = YouTube.Clone(), DiscordWebhookUrl = DiscordWebhookUrl };
 }
 
 public sealed class PlatformCredentials
@@ -149,6 +153,8 @@ public sealed class PlatformCredentials
     };
 }
 
-public sealed record CredentialStatus(PlatformStatus Twitch, PlatformStatus TwitchBot, PlatformStatus YouTube);
+public sealed record CredentialStatus(PlatformStatus Twitch, PlatformStatus TwitchBot, PlatformStatus YouTube, DiscordStatus Discord);
+
+public sealed record DiscordStatus(bool Configured, string? Hint);
 
 public sealed record PlatformStatus(bool HasApp, bool Authorized, string? AccountName, string? AccountId, string[] Scopes, string? ClientIdHint);
