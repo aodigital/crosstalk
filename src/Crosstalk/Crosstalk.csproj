@@ -13,6 +13,8 @@
     <Description>Relays live chat between Twitch and YouTube using the streamer's own API credentials.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Source files are UTF-8; without this, csc on Windows reads BOM-less files in the system code page and mangles ★ and …. -->
+    <CodePage>65001</CodePage>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
 
     <!-- Single-file publish: `dotnet publish -c Release` gives one Crosstalk.exe with the web files embedded. -->

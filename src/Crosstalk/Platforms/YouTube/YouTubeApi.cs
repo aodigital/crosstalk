@@ -19,6 +19,8 @@ public sealed partial class YouTubeApi
     public const int CostLiveBroadcastsList = 50;
     public const int CostInsertMessage = 20;
     public const int CostStreamList = 5;
+    public const int CostBan = 50;
+    public const int CostDeleteMessage = 50;
 
     readonly IHttpClientFactory _http;
     readonly YouTubeAuth _auth;
@@ -89,6 +91,34 @@ public sealed partial class YouTubeApi
         using var res = await _http.CreateClient().SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
             throw new YouTubeApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct));
+    }
+
+    /// <summary>Permanent ban, or a timeout when a duration is given. Costs 50 units.</summary>
+    public async Task BanAsync(string liveChatId, string channelId, int? durationSeconds, CancellationToken ct)
+    {
+        _quota.Record(CostBan, "liveChatBans.insert");
+        using var req = await BuildAsync(HttpMethod.Post, "/liveChat/bans?part=snippet", ct);
+        req.Content = JsonContent.Create(new
+        {
+            snippet = new
+            {
+                liveChatId,
+                type = durationSeconds is > 0 ? "temporary" : "permanent",
+                banDurationSeconds = durationSeconds is > 0 ? durationSeconds : null,
+                bannedUserDetails = new { channelId },
+            },
+        });
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode) throw new YouTubeApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct));
+    }
+
+    /// <summary>Removes one message from the live chat. Costs 50 units.</summary>
+    public async Task DeleteMessageAsync(string messageId, CancellationToken ct)
+    {
+        _quota.Record(CostDeleteMessage, "liveChatMessages.delete");
+        using var req = await BuildAsync(HttpMethod.Delete, "/liveChat/messages?id=" + Uri.EscapeDataString(messageId), ct);
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode) throw new YouTubeApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct));
     }
 
     public static string? ExtractVideoId(string input)

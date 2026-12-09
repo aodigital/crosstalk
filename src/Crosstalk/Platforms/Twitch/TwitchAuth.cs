@@ -23,7 +23,7 @@ public enum TwitchIdentity
 public sealed class TwitchAuth
 {
     /// <summary>The broadcaster grants everything so the app works with or without a bot.</summary>
-    public static readonly string[] BroadcasterScopes = ["user:read:chat", "user:write:chat", "user:bot", "channel:bot", "channel:moderate"];
+    public static readonly string[] BroadcasterScopes = ["user:read:chat", "user:write:chat", "user:bot", "channel:bot", "channel:moderate", "moderator:manage:banned_users", "moderator:manage:chat_messages"];
     /// <summary>The bot only needs to act as itself; channel access comes from the broadcaster's channel:bot grant.</summary>
     public static readonly string[] BotScopes = ["user:read:chat", "user:write:chat", "user:bot"];
 

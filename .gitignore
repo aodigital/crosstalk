@@ -8,6 +8,8 @@ github.*
 appsettings.*.local.json
 credentials.json
 data/
+# Local test keys for Twitch/Google (never shipped, never committed)
+api_keys/
 
 # ---- .NET ----
 bin/

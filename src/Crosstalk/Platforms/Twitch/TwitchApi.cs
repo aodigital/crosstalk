@@ -60,6 +60,55 @@ public sealed class TwitchApi
     }
 
     /// <summary>Subscribes a WebSocket EventSub session to channel.chat.message, reading as <paramref name="reader"/>.</summary>
+    /// <summary>Profile pictures for up to 100 user ids per call. Missing users are simply absent from the result.</summary>
+    public async Task<Dictionary<string, string>> GetProfileImagesAsync(TwitchIdentity identity, IEnumerable<string> userIds, CancellationToken ct)
+    {
+        var query = string.Join('&', userIds.Distinct().Take(100).Select(id => "id=" + Uri.EscapeDataString(id)));
+        var result = new Dictionary<string, string>();
+        if (query.Length == 0) return result;
+        using var req = await BuildAsync(identity, HttpMethod.Get, "/users?" + query, ct);
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode) return result;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+        foreach (var u in doc.RootElement.GetProperty("data").EnumerateArray())
+        {
+            var id = u.GetProperty("id").GetString();
+            var img = u.TryGetProperty("profile_image_url", out var p) ? p.GetString() : null;
+            if (id is not null && !string.IsNullOrEmpty(img)) result[id] = img;
+        }
+        return result;
+    }
+
+    /// <summary>Ban (no duration) or time out (duration in seconds) a user, acting as the broadcaster.</summary>
+    public async Task BanAsync(string broadcasterId, string userId, int? durationSeconds, string reason, CancellationToken ct)
+    {
+        using var req = await BuildAsync(TwitchIdentity.Broadcaster, HttpMethod.Post, $"/moderation/bans?broadcaster_id={broadcasterId}&moderator_id={broadcasterId}", ct);
+        req.Content = JsonContent.Create(new { data = new { user_id = userId, duration = durationSeconds, reason } });
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode) throw new TwitchApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct), "ban");
+    }
+
+    public async Task UnbanAsync(string broadcasterId, string userId, CancellationToken ct)
+    {
+        using var req = await BuildAsync(TwitchIdentity.Broadcaster, HttpMethod.Delete, $"/moderation/bans?broadcaster_id={broadcasterId}&moderator_id={broadcasterId}&user_id={userId}", ct);
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode) throw new TwitchApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct), "unban");
+    }
+
+    public async Task DeleteMessageAsync(string broadcasterId, string messageId, CancellationToken ct)
+    {
+        using var req = await BuildAsync(TwitchIdentity.Broadcaster, HttpMethod.Delete, $"/moderation/chat?broadcaster_id={broadcasterId}&moderator_id={broadcasterId}&message_id={Uri.EscapeDataString(messageId)}", ct);
+        using var res = await _http.CreateClient().SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode) throw new TwitchApiException((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct), "delete the message");
+    }
+
+    /// <summary>Subs, resubs, gifts, raids and other chat notices, delivered to the same reader as chat.</summary>
+    public Task SubscribeChatNotificationsAsync(TwitchIdentity reader, string broadcasterId, string sessionId, CancellationToken ct)
+    {
+        var userId = _auth.Get(reader).AccountId ?? throw new TwitchAuthException("The reading Twitch account has no user id yet. Run the Twitch check in setup.");
+        return SubscribeAsync(reader, "channel.chat.notification", "1", new { broadcaster_user_id = broadcasterId, user_id = userId }, sessionId, ct);
+    }
+
     public Task SubscribeChatMessagesAsync(TwitchIdentity reader, string broadcasterId, string sessionId, CancellationToken ct)
     {
         var readerId = _auth.Get(reader).AccountId ?? throw new TwitchAuthException("The reading Twitch account has no user id yet. Run the Twitch check in setup.");
@@ -110,4 +159,19 @@ public sealed class TwitchApi
         req.Headers.Add("Client-Id", clientId);
         return req;
     }
+}
+
+public sealed class TwitchApiException : Exception
+{
+    public int StatusCode { get; }
+    public TwitchApiException(int status, string body, string action) : base(Friendly(status, body, action)) => StatusCode = status;
+
+    static string Friendly(int status, string body, string action) => status switch
+    {
+        401 => $"Twitch refused to {action}: the streamer's authorization has expired. Authorize Twitch again in Setup.",
+        403 => $"Twitch refused to {action}: the streamer's authorization is missing the moderation permissions. Authorize Twitch again in Setup to grant them.",
+        400 when body.Contains("already banned", StringComparison.OrdinalIgnoreCase) => "That user is already banned on Twitch.",
+        400 when body.Contains("may not be banned", StringComparison.OrdinalIgnoreCase) => "Twitch will not let you ban that user (a moderator or the broadcaster).",
+        _ => $"Twitch refused to {action} (HTTP {status}): {body}",
+    };
 }

@@ -29,7 +29,15 @@ Feature-complete for a first round of real-stream testing. Working today:
   conserve/exhausted modes, shadow mode (log only), formatted sends to both platforms.
 - Dashboard with live activity log, quota meter, live chat selection, and a test injector that
   pushes fake messages through the real pipeline.
-- OBS overlay page (transparent browser source).
+- OBS overlay page (transparent browser source) with avatars, badges, Twitch emotes, three themes,
+  and an Overlay page in the app with a live preview, test buttons and the OBS instructions.
+- OBS chat dock (`/dock.html`, for View > Docks > Custom Browser Docks): both chats in one panel
+  with a send box (post to Twitch, YouTube or both) and per-message Block, 10-minute timeout,
+  Delete and Ban buttons that act on the viewer's own platform.
+- Events: Super Chats, Super Stickers, memberships, milestones and gifted memberships from YouTube;
+  cheers, subs, resubs, gifted subs and raids from Twitch. They show on the overlay and dock and,
+  when enabled, are announced in the other platform's chat with a configurable template.
+- `!both text`: the streamer or a moderator says something in both chats at once.
 - Moderation sync: a ban or timeout on either platform puts that person on a shared blocklist so
   they are no longer relayed to the other side (Twitch via `channel.ban`/`channel.unban` EventSub
   events, YouTube via `userBannedEvent` in the chat stream). Moderators can also manage the list
@@ -121,11 +129,11 @@ src/Crosstalk/
   Credentials/               encrypted credential store, status view without secrets
   Platforms/Twitch/          device-code auth, Helix client, EventSub WebSocket client, chat + ban readers
   Platforms/YouTube/         PKCE loopback auth, Data API client (channel, broadcasts, send), streamList reader
-  Relay/                     ChatMessage, settings, filter, echo suppressor, quota meter, blocklist, log, engine
+  Relay/                     ChatMessage, settings, filter, echo suppressor, quota meter, blocklist, moderation actions, log, engine
   Desktop/                   tray icon, start-with-Windows, single instance, console toggle
   Updates/                   GitHub Releases update check
   Api/                       /api/* endpoints and the Google callback
-  wwwroot/                   wizard + dashboard (index.html, app.js, guides.js), overlay.html; embedded in the exe
+  wwwroot/                   wizard + dashboard (index.html, app.js, guides.js), overlay.html, dock.html; embedded in the exe
 scripts/publish.ps1          local release build
 .github/workflows/           CI on push, Release on v* tags
 ```

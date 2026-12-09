@@ -20,7 +20,23 @@ public static class ApiEndpoints
     public sealed record TwitchAppRequest(string ClientId);
     public sealed record YouTubeAppRequest(string ClientId, string ClientSecret);
     public sealed record UrlRequest(string Url);
-    public sealed record InjectRequest(Platform Platform, string Author, string Text, bool IsModerator = false);
+    public sealed record InjectRequest(Platform Platform, string Author, string Text, bool IsModerator = false, bool IsBroadcaster = false, MessageKind? Kind = null, string? Detail = null);
+    public sealed record SayRequest(string Text, Platform[]? Platforms);
+
+    static string DefaultDetail(MessageKind kind) => kind switch
+    {
+        MessageKind.Cheer => "500 bits",
+        MessageKind.Sub => "Tier 1",
+        MessageKind.Resub => "12 months, Tier 1",
+        MessageKind.GiftSub => "5 Tier 1 subs",
+        MessageKind.Raid => "120 viewers",
+        MessageKind.SuperChat => "$5.00",
+        MessageKind.SuperSticker => "$2.00",
+        MessageKind.Membership => "Supporter",
+        MessageKind.MembershipMilestone => "6 months",
+        MessageKind.MembershipGift => "5 memberships",
+        _ => "",
+    };
     public sealed record BlockRequest(string Name);
     public sealed record StartupRequest(bool Enabled);
 
@@ -171,6 +187,10 @@ public static class ApiEndpoints
                 s.QuotaLimit = incoming.QuotaLimit;
                 s.QuotaReserve = incoming.QuotaReserve;
                 s.ConserveBelow = incoming.ConserveBelow;
+                s.CheckForUpdates = incoming.CheckForUpdates;
+                s.AnnounceEvents = incoming.AnnounceEvents;
+                s.EventFormat = incoming.EventFormat;
+                if (incoming.Overlay is not null) s.Overlay = incoming.Overlay with { };
             });
             return Results.Ok(saved);
         });
@@ -181,10 +201,33 @@ public static class ApiEndpoints
         api.MapPost("/relay/inject", (InjectRequest req, RelayEngine relay, CancellationToken ct) => Try(async () =>
         {
             var author = string.IsNullOrWhiteSpace(req.Author) ? "tester" : req.Author.Trim();
-            var msg = new ChatMessage(req.Platform, Guid.NewGuid().ToString("N"), "test:" + author.ToLowerInvariant(), author, req.Text ?? "", DateTimeOffset.UtcNow, AuthorIsModerator: req.IsModerator);
+            var kind = req.Kind ?? MessageKind.Chat;
+            var detail = string.IsNullOrWhiteSpace(req.Detail) ? DefaultDetail(kind) : req.Detail.Trim();
+            var msg = new ChatMessage(req.Platform, "test-" + Guid.NewGuid().ToString("N"), "test:" + author.ToLowerInvariant(), author, req.Text ?? "", DateTimeOffset.UtcNow,
+                AuthorIsModerator: req.IsModerator, AuthorIsBroadcaster: req.IsBroadcaster,
+                Kind: kind, EventText: kind == MessageKind.Chat ? null : EventDescriptions.Describe(kind, detail), EventDetail: kind == MessageKind.Chat ? null : detail,
+                Color: req.Platform == Platform.Twitch ? "#9146ff" : null,
+                Badges: req.IsBroadcaster ? ["broadcaster"] : req.IsModerator ? ["moderator"] : null,
+                Fragments: string.IsNullOrEmpty(req.Text) ? null : [new Fragment(req.Text)]);
             var outcome = await relay.HandleAsync(msg, ct);
             return Results.Ok(new { outcome });
         }));
+
+        api.MapPost("/relay/say", (SayRequest req, RelayEngine relay, CredentialStore store, CancellationToken ct) => Try(async () =>
+        {
+            var targets = req.Platforms is { Length: > 0 } ? req.Platforms : [Platform.Twitch, Platform.YouTube];
+            var creds = store.Get();
+            var author = creds.Twitch.AccountName ?? creds.YouTube.AccountName ?? "streamer";
+            return Results.Ok(new { outcome = await relay.SayAsync(req.Text ?? "", targets, author, ct) });
+        }));
+
+        api.MapPost("/moderate", async (ModerationActions.Request req, ModerationActions actions, CancellationToken ct) =>
+        {
+            try { return Results.Ok(new { outcome = await actions.ApplyAsync(req, ct) }); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return Error(ex.Message); }
+        });
+
+        api.MapGet("/overlay", (SettingsStore settings) => Results.Ok(settings.Get().Overlay));
 
         // ---------------- Desktop / updates ----------------
         api.MapPut("/startup", (StartupRequest req) =>

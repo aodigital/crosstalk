@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using Crosstalk.Platforms.YouTube;
 using Crosstalk.Relay;
@@ -78,14 +78,17 @@ public class YouTubeStreamParsingTests
     }
 
     [Fact]
-    public void Custom_emoji_only_is_flagged_and_non_text_events_are_skipped()
+    public void Custom_emoji_only_is_flagged_and_unknown_events_are_skipped()
     {
         var emoji = YouTubeChatSource.ToMessage(JsonDocument.Parse("""{"id":"1","snippet":{"type":"textMessageEvent","displayMessage":":fire: :fire:","publishedAt":"2026-12-08T10:00:00Z"},"authorDetails":{"channelId":"c","displayName":"n"}}""").RootElement);
         Assert.NotNull(emoji);
         Assert.True(emoji!.EmoteOnly);
 
         var member = YouTubeChatSource.ToMessage(JsonDocument.Parse("""{"id":"2","snippet":{"type":"newSponsorEvent","displayMessage":"x joined"}}""").RootElement);
-        Assert.Null(member);
+        Assert.Equal(MessageKind.Membership, member!.Kind);
+
+        var tombstone = YouTubeChatSource.ToMessage(JsonDocument.Parse("""{"id":"3","snippet":{"type":"tombstone"}}""").RootElement);
+        Assert.Null(tombstone);
     }
 
     sealed class ChunkedStream(byte[] data, int chunk) : Stream

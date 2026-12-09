@@ -1,4 +1,4 @@
-namespace Crosstalk.Relay;
+﻿namespace Crosstalk.Relay;
 
 /// <summary>User-editable relay behaviour. Defaults are deliberately cautious: shadow mode is on until turned off.</summary>
 public sealed class RelaySettings
@@ -14,6 +14,13 @@ public sealed class RelaySettings
 
     /// <summary>Placeholders: {platform} {author} {text}</summary>
     public string Format { get; set; } = "[{platform}] {author}: {text}";
+
+    /// <summary>Announce Super Chats, memberships, subs, raids and cheers in the other platform's chat.</summary>
+    public bool AnnounceEvents { get; set; } = true;
+    /// <summary>Placeholders: {platform} {author} {event} {text}. {text} is the viewer's own words, if any.</summary>
+    public string EventFormat { get; set; } = "[{platform}] ★ {author} {event}{text}";
+
+    public OverlaySettings Overlay { get; set; } = new();
 
     public bool DropCommands { get; set; } = true;
     public bool DropEmoteOnly { get; set; } = true;
@@ -42,17 +49,50 @@ public sealed class RelaySettings
     {
         var copy = (RelaySettings)MemberwiseClone();
         copy.IgnoredAuthors = (string[])IgnoredAuthors.Clone();
+        copy.Overlay = Overlay with { };
         return copy;
     }
 
     public void Normalise()
     {
         Format = string.IsNullOrWhiteSpace(Format) ? "[{platform}] {author}: {text}" : Format.Trim();
+        EventFormat = string.IsNullOrWhiteSpace(EventFormat) ? "[{platform}] ★ {author} {event}{text}" : EventFormat.Trim();
+        Overlay ??= new OverlaySettings();
+        Overlay.Normalise();
         MaxMessageLength = Math.Clamp(MaxMessageLength, 20, 500);
         QuotaLimit = Math.Max(QuotaLimit, 1_000);
         QuotaReserve = Math.Clamp(QuotaReserve, 0, QuotaLimit);
         ConserveBelow = Math.Clamp(ConserveBelow, QuotaReserve, QuotaLimit);
         DuplicateWindowSeconds = Math.Clamp(DuplicateWindowSeconds, 0, 600);
         IgnoredAuthors = IgnoredAuthors.Select(a => a.Trim().ToLowerInvariant()).Where(a => a.Length > 0).Distinct().ToArray();
+    }
+}
+
+/// <summary>How the OBS overlay draws chat. Query-string parameters on overlay.html override any of these.</summary>
+public sealed record OverlaySettings
+{
+    public static readonly string[] Themes = ["clean", "bubbles", "compact"];
+
+    public string Theme { get; set; } = "clean";
+    public bool ShowAvatars { get; set; } = true;
+    public bool ShowBadges { get; set; } = true;
+    public bool ShowPlatform { get; set; } = true;
+    public bool ShowEmotes { get; set; } = true;
+    public bool ShowEvents { get; set; } = true;
+    public bool Animate { get; set; } = true;
+    /// <summary>bottom: newest at the bottom (default). top: newest at the top.</summary>
+    public string Align { get; set; } = "bottom";
+    public int FontSize { get; set; } = 20;
+    public int MaxMessages { get; set; } = 12;
+    /// <summary>Seconds before a line fades out; 0 keeps lines until pushed off.</summary>
+    public int FadeSeconds { get; set; } = 60;
+
+    public void Normalise()
+    {
+        Theme = Themes.Contains(Theme) ? Theme : "clean";
+        Align = Align == "top" ? "top" : "bottom";
+        FontSize = Math.Clamp(FontSize, 10, 48);
+        MaxMessages = Math.Clamp(MaxMessages, 1, 50);
+        FadeSeconds = Math.Clamp(FadeSeconds, 0, 3600);
     }
 }

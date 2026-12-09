@@ -2,7 +2,7 @@
 // Keep these in sync with what the Twitch and Google consoles actually look like, and bump
 // `verified` whenever they are re-checked. Images live in guides/img/ (see the README there).
 window.GUIDES = {
-  verified: '8 December 2026',
+  verified: '10 December 2026',
   reportUrl: 'https://github.com/aodigital/crosstalk/issues/new?title=Wizard%20instructions%20out%20of%20date',
 
   twitch: {
@@ -125,20 +125,23 @@ window.GUIDES = {
         time: '4 min',
         image: 'google-publish.png',
         form: 'ack',
-        intro: 'Google needs a name to show on the sign-in screen, and the screen has to be "published" so your login does not expire every week. Google calls this area <strong>Google Auth Platform</strong>; older guides call it the <em>OAuth consent screen</em>. Same thing.',
+        intro: 'Google needs a name to show on the sign-in screen, and the screen has to be "published" so your login does not expire every week. This all lives in <strong>Google Auth Platform</strong> in the Cloud console, which has pages called Overview, Branding, Audience, Clients, Data access and Verification centre. Older guides call this the <em>OAuth consent screen</em>; same thing.',
         steps: [
-          'Open <strong>Google Auth Platform</strong> with the button below and click <strong>Get started</strong>.',
-          '<strong>App information:</strong> App name <code>Crosstalk</code>, User support email: your own address. Next.',
-          '<strong>Audience:</strong> <strong>External</strong>. Next. (<em>Internal</em> only exists for Workspace organisations.)',
-          '<strong>Contact information:</strong> your email again. Next. Agree to the policy, then <strong>Create</strong>.',
-          'Now open the <strong>Audience</strong> page (second button) and click <strong>Publish app</strong>, then confirm. The publishing status should change to <em>In production</em>.',
-          'Why publish? While the app is in <em>Testing</em>, Google signs it out every 7 days. Published, the login stays valid until you revoke it.',
-          'Because the app is <em>unverified</em>, Google will show a warning when you sign in. That is expected: you are the only user and it is your own project. You do <strong>not</strong> need to submit it for verification, add a logo, or write a privacy policy.',
-          'Do not add any scopes on these pages. Crosstalk asks for exactly what it needs when you sign in.',
+          'Open <strong>Google Auth Platform</strong> with the first button below. Check the project picker at the top says <em>Crosstalk</em>. If the Overview page shows a <strong>Get started</strong> button, click it; if it already shows the name of your app, the project was configured before, so skip to the Audience step.',
+          '<strong>App information:</strong> App name <code>Crosstalk</code>, User support email: your own address. <strong>Next</strong>.',
+          '<strong>Audience:</strong> <strong>External</strong>. <strong>Next</strong>. (<em>Internal</em> is only offered to Google Workspace accounts and only lets people in that Workspace sign in. If the account that owns the channel is in your Workspace, Internal is fine and skips the warning screen later.)',
+          '<strong>Contact information:</strong> your email again. <strong>Next</strong>. Tick the agreement, then <strong>Continue</strong> and <strong>Create</strong>.',
+          'Open the <strong>Audience</strong> page (second button). It shows three things: <em>Publishing status</em>, <em>User type</em> and <em>OAuth user cap</em>. Under Publishing status click <strong>Publish app</strong> and confirm. The status should now read <strong>In production</strong>, with a <em>Back to testing</em> button under it. Leave it in production.',
+          'If <strong>Publish app</strong> is greyed out, open the <strong>Branding</strong> page, fill in every field marked required (app name, support email, developer contact email), <strong>Save</strong>, and try again.',
+          'Why publish? While the status is <em>Testing</em>, Google signs the app out every 7 days and only people listed as test users can sign in at all. Published, the login stays valid until you revoke it.',
+          'The <em>OAuth user cap</em> of 100 is a lifetime count of Google accounts that sign in to this project. One channel, or even a few, is nowhere near it.',
+          'Because the app is <em>unverified</em>, Google shows a warning when you sign in. That is expected: it is your own project and you are its only user. You do <strong>not</strong> need the Verification centre, a logo, or a privacy policy.',
+          'You can leave <strong>Data access</strong> empty. Crosstalk asks for exactly the one YouTube permission it needs when you sign in. Adding it there as well does no harm.',
         ],
         links: [
           { label: 'Open: Google Auth Platform', url: 'https://console.cloud.google.com/auth/overview' },
           { label: 'Open: Audience (Publish app)', url: 'https://console.cloud.google.com/auth/audience' },
+          { label: 'Open: Branding', url: 'https://console.cloud.google.com/auth/branding' },
         ],
       },
       {
@@ -149,10 +152,10 @@ window.GUIDES = {
         form: 'youtubeApp',
         intro: 'This produces the two values Crosstalk needs: a Client ID and a Client secret. They identify your project, not your account.',
         steps: [
-          'Open <strong>Clients</strong> with the button below and click <strong>Create client</strong>. (If you land on the older Credentials page instead: <em>Create credentials → OAuth client ID</em>.)',
-          '<strong>Application type:</strong> <strong>Desktop app</strong>. <strong>Name:</strong> <code>Crosstalk Desktop</code>. Click <strong>Create</strong>.',
+          'Open <strong>Clients</strong> with the button below (it is the Clients page of Google Auth Platform) and click <strong>Create client</strong>. If you land on the older <em>Credentials</em> page instead: <em>Create credentials → OAuth client ID</em>.',
+          '<strong>Application type:</strong> <strong>Desktop app</strong>. <strong>Name:</strong> <code>Crosstalk Desktop</code>. The name is only a label in the console; viewers never see it. If Google asks whether the client is for AI agent workflows, answer no. Click <strong>Create</strong>.',
           'A dialog shows the <strong>Client ID</strong> (it ends in <code>.apps.googleusercontent.com</code>) and the <strong>Client secret</strong>. Copy both into the fields below.',
-          'Copy the secret <em>now</em>. Google may not show it again after you close the dialog. If you lose it, delete the client and create another; nothing else is affected.',
+          'Copy the secret <em>now</em>. Google may not show it again after you close the dialog. If you lose it, open the client on the Clients page and add a new secret, or delete the client and create another; nothing else is affected.',
           'Desktop clients do not need a redirect URI, so there is nothing else to fill in.',
         ],
         links: [

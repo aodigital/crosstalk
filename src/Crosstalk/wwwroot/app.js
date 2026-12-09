@@ -71,6 +71,7 @@
     renderSide();
     if (view === 'setup') renderSetup();
     else if (view === 'dashboard') renderDashboard();
+    else if (view === 'overlay') renderOverlay();
     else renderSettings();
   }
 
@@ -460,6 +461,90 @@
     es = new EventSource('/api/events');
     es.onmessage = ev => { try { const e = JSON.parse(ev.data); if (e.seq > logSeq) appendLog(e); } catch {} };
     es.onerror = () => { es.close(); setTimeout(connectEvents, 3000); };
+  }
+
+  // ---------- OVERLAY & DOCK ----------
+  function renderOverlay() {
+    const o = state.settings.overlay, s = state.settings;
+    const overlayUrl = state.overlayUrl, dockUrl = state.baseUrl + '/dock.html';
+    const check = (id, label, on, hint) => `<label class="check"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span>${label}${hint ? ` <small>${hint}</small>` : ''}</span></label>`;
+    main.innerHTML = `
+      <h1>Overlay &amp; dock</h1>
+      <p class="lead">The overlay is the merged chat for your stream. The dock is the same chat for you, with moderation buttons and a send box, made for an OBS custom browser dock.</p>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Overlay appearance</h2>
+          <label class="field"><span>Theme</span>
+            <select id="ovTheme">${['clean', 'bubbles', 'compact'].map(t => `<option value="${t}" ${o.theme === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+          <div class="row" style="gap:16px;flex-wrap:wrap">
+            <label class="field" style="max-width:120px"><span>Font size</span><input type="number" id="ovSize" min="10" max="48" value="${o.fontSize}"></label>
+            <label class="field" style="max-width:120px"><span>Max lines</span><input type="number" id="ovMax" min="1" max="50" value="${o.maxMessages}"></label>
+            <label class="field" style="max-width:140px"><span>Fade after (s, 0 = never)</span><input type="number" id="ovFade" min="0" max="3600" value="${o.fadeSeconds}"></label>
+            <label class="field" style="max-width:140px"><span>Newest at</span><select id="ovAlign"><option value="bottom" ${o.align === 'bottom' ? 'selected' : ''}>bottom</option><option value="top" ${o.align === 'top' ? 'selected' : ''}>top</option></select></label>
+          </div>
+          ${check('ovAvatars', 'Avatars', o.showAvatars)}
+          ${check('ovBadges', 'Badges', o.showBadges, 'mod, VIP, subscriber, member')}
+          ${check('ovPlatform', 'Platform tag', o.showPlatform, 'TW / YT')}
+          ${check('ovEmotes', 'Twitch emotes as images', o.showEmotes)}
+          ${check('ovEvents', 'Events', o.showEvents, 'Super Chats, subs, raids, cheers, memberships')}
+          ${check('ovAnimate', 'Slide-in animation', o.animate)}
+          <p class="small muted">Changes save as you make them and show in the preview and in OBS within a few seconds.</p>
+        </div>
+        <div class="card">
+          <h2>Preview</h2>
+          <div style="background:repeating-conic-gradient(#20242e 0 25%, #171a22 0 50%) 0 0/24px 24px;border-radius:10px;overflow:hidden;height:420px">
+            <iframe id="ovPreview" src="overlay.html" style="width:100%;height:100%;border:0"></iframe>
+          </div>
+          <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px">
+            <button class="btn sm" data-test="Chat|Twitch">Twitch chat</button>
+            <button class="btn sm" data-test="Chat|YouTube">YouTube chat</button>
+            <button class="btn sm" data-test="SuperChat|YouTube">Super Chat</button>
+            <button class="btn sm" data-test="Membership|YouTube">Member</button>
+            <button class="btn sm" data-test="Sub|Twitch">Sub</button>
+            <button class="btn sm" data-test="Cheer|Twitch">Cheer</button>
+            <button class="btn sm" data-test="Raid|Twitch">Raid</button>
+          </div>
+          <p class="small muted">Test messages go through the real pipeline, so they also appear in the dock and the activity log. In shadow mode nothing is posted.</p>
+        </div>
+        <div class="card">
+          <h2>Add to OBS</h2>
+          <p class="small"><strong>Overlay</strong>: Sources, +, Browser. URL below, width 420, height 700, tick "Shutdown source when not visible" off. Resize in the preview.</p>
+          <div class="row"><input type="text" readonly value="${esc(overlayUrl)}" id="ovUrl"><button class="btn sm" data-copy="ovUrl">Copy</button></div>
+          <p class="small" style="margin-top:12px"><strong>Dock</strong>: View, Docks, Custom Browser Docks. Name it Crosstalk, paste the URL, Apply. Drag it next to your other docks.</p>
+          <div class="row"><input type="text" readonly value="${esc(dockUrl)}" id="dockUrl"><button class="btn sm" data-copy="dockUrl">Copy</button> <a class="btn sm" href="dock.html" target="_blank">Open</a></div>
+          <p class="small muted" style="margin-top:10px">Query parameters override the saved look for one source, for example <code>?theme=compact&amp;size=16&amp;events=0</code>. Handy for a second, smaller overlay.</p>
+        </div>
+        <div class="card">
+          <h2>Event announcements</h2>
+          ${check('annEvents', 'Announce events in the other chat', s.announceEvents, 'A YouTube Super Chat is announced in Twitch chat and a Twitch sub in YouTube chat. Follows the direction switches and costs YouTube quota like any other line.')}
+          <label class="field"><span>Announcement template. Placeholders: <code>{platform}</code> <code>{author}</code> <code>{event}</code> <code>{text}</code></span><input type="text" id="eventFormat" value="${esc(s.eventFormat)}"></label>
+          <button class="btn" id="saveEventFormat">Save template</button>
+          <p class="small muted" style="margin-top:10px">Moderators and the streamer can also type <code>!both your message</code> in either chat to say something on both platforms at once.</p>
+        </div>
+      </div>`;
+
+    const saveOverlay = async patch => {
+      try { await saveSettings({ overlay: { ...state.settings.overlay, ...patch } }); }
+      catch (e) { toast(e.message, 'bad'); }
+    };
+    $('#ovTheme').onchange = e => saveOverlay({ theme: e.target.value });
+    $('#ovAlign').onchange = e => saveOverlay({ align: e.target.value });
+    $('#ovSize').onchange = e => saveOverlay({ fontSize: +e.target.value });
+    $('#ovMax').onchange = e => saveOverlay({ maxMessages: +e.target.value });
+    $('#ovFade').onchange = e => saveOverlay({ fadeSeconds: +e.target.value });
+    const bools = { ovAvatars: 'showAvatars', ovBadges: 'showBadges', ovPlatform: 'showPlatform', ovEmotes: 'showEmotes', ovEvents: 'showEvents', ovAnimate: 'animate' };
+    Object.entries(bools).forEach(([id, key]) => { $('#' + id).onchange = e => saveOverlay({ [key]: e.target.checked }); });
+    $('#annEvents').onchange = e => saveSettings({ announceEvents: e.target.checked }).catch(err => toast(err.message, 'bad'));
+    $('#saveEventFormat').onclick = async () => { try { await saveSettings({ eventFormat: $('#eventFormat').value }); toast('Template saved', 'ok'); } catch (e) { toast(e.message, 'bad'); } };
+    document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { navigator.clipboard.writeText($('#' + b.dataset.copy).value); toast('Copied', 'ok'); });
+    const names = ['Dave_Smith', 'pixelqueen', 'gg_mike', 'Aurora', 'nightowl42'];
+    const lines = ['hello from the other side', 'that was insane LUL', 'what game is this?', 'gg', 'first time here, love the stream', 'can you do that again?'];
+    document.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
+      const [kind, platform] = b.dataset.test.split('|');
+      const author = names[Math.floor(Math.random() * names.length)];
+      const text = kind === 'Chat' || Math.random() < 0.6 ? lines[Math.floor(Math.random() * lines.length)] : '';
+      try { await api('POST', '/relay/inject', { platform, author, text, kind }); } catch (e) { toast(e.message, 'bad'); }
+    });
   }
 
   // ---------- SETTINGS ----------

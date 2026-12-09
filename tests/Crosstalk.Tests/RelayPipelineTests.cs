@@ -1,4 +1,4 @@
-using Crosstalk.Platforms.YouTube;
+﻿using Crosstalk.Platforms.YouTube;
 using Crosstalk.Relay;
 
 namespace Crosstalk.Tests;

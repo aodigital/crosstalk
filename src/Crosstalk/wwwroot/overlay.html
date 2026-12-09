@@ -4,37 +4,106 @@
   <meta charset="utf-8">
   <title>Crosstalk overlay</title>
   <style>
-    /* Transparent background so OBS can composite it. Add as a Browser Source: width 420, height 700. */
+    /* Transparent background so OBS can composite it. Add as a Browser Source: width 420, height 700.
+       Appearance comes from the Overlay page in Crosstalk; any setting can be overridden with a query
+       parameter, e.g. overlay.html?theme=compact&size=18&max=8&fade=0&align=top */
+    :root { --size: 20px; --tw: #9146ff; --yt: #ff0033; --gold: #ffb547; }
     html, body { margin: 0; background: transparent; overflow: hidden; height: 100%; }
-    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.9), 0 0 6px rgba(0,0,0,0.6); }
-    #chat { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 10px 12px; }
-    .m { font-size: 20px; line-height: 1.35; animation: in 0.25s ease-out; word-wrap: break-word; }
-    .m .badge { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 6px; border-radius: 5px; margin-right: 8px; vertical-align: 2px; text-shadow: none; }
-    .m .badge.Twitch { background: #9146ff; } .m .badge.YouTube { background: #ff0033; }
-    .m .a { font-weight: 700; margin-right: 6px; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; font-size: var(--size); }
+    #chat { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.35em; padding: 0.5em 0.6em; }
+    body.top #chat { bottom: auto; top: 0; justify-content: flex-start; }
+    .m { line-height: 1.35; word-wrap: break-word; overflow-wrap: anywhere; display: flex; align-items: flex-start; gap: 0.4em; }
+    body.animate .m { animation: in 0.25s ease-out; }
+    body.top.animate .m { animation-name: inTop; }
     .m.fade { opacity: 0; transition: opacity 1s; }
+    .av { width: 1.6em; height: 1.6em; border-radius: 50%; flex: 0 0 auto; object-fit: cover; background: #333; margin-top: 0.05em; }
+    .body { min-width: 0; flex: 1; }
+    .pl { display: inline-block; font-size: 0.6em; font-weight: 800; padding: 0.15em 0.45em; border-radius: 0.35em; margin-right: 0.5em; vertical-align: 0.2em; letter-spacing: 0.03em; color: #fff; }
+    .pl.Twitch { background: var(--tw); } .pl.YouTube { background: var(--yt); }
+    .bd { display: inline-block; font-size: 0.55em; font-weight: 700; padding: 0.15em 0.4em; border-radius: 0.3em; margin-right: 0.4em; vertical-align: 0.25em; background: rgba(255,255,255,0.22); text-transform: uppercase; }
+    .bd.broadcaster { background: #e91916; } .bd.moderator { background: #00ad03; } .bd.vip { background: #e005b9; } .bd.member, .bd.subscriber, .bd.founder { background: #2ba640; } .bd.verified { background: #1da1f2; }
+    .a { font-weight: 700; margin-right: 0.35em; }
+    .t img.em { height: 1.4em; vertical-align: middle; margin: 0 0.05em; }
+    .chip { display: inline-block; font-size: 0.7em; font-weight: 800; padding: 0.1em 0.5em; border-radius: 1em; background: var(--gold); color: #1a1200; margin-left: 0.4em; vertical-align: 0.1em; }
+    .m.ev .t { font-style: normal; }
+    .m.ev .evt { opacity: 0.95; }
+
+    /* clean: text with shadow, no boxes */
+    body.clean .m { text-shadow: 0 1px 2px rgba(0,0,0,0.9), 0 0 6px rgba(0,0,0,0.6); }
+    body.clean .m.ev { padding: 0.25em 0.5em; border-radius: 0.5em; background: linear-gradient(90deg, rgba(255,181,71,0.35), rgba(255,181,71,0)); }
+
+    /* bubbles: rounded cards, platform-coloured edge */
+    body.bubbles .m { background: rgba(14,16,22,0.82); border-radius: 0.7em; padding: 0.4em 0.6em; border-left: 0.25em solid var(--tw); box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
+    body.bubbles .m.YouTube { border-left-color: var(--yt); }
+    body.bubbles .m.ev { background: linear-gradient(135deg, rgba(60,40,0,0.92), rgba(14,16,22,0.9)); border-left-color: var(--gold); }
+    body.bubbles .pl { display: none; }
+    body.bubbles.showplatform .pl { display: inline-block; }
+
+    /* compact: one line, small */
+    body.compact { --size: 16px; }
+    body.compact #chat { gap: 0.15em; }
+    body.compact .m { text-shadow: 0 1px 2px rgba(0,0,0,0.95); line-height: 1.25; }
+    body.compact .av { width: 1.2em; height: 1.2em; }
+    body.compact .m.ev .a::before { content: "★ "; color: var(--gold); }
+
     @keyframes in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+    @keyframes inTop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
   </style>
 </head>
-<body>
+<body class="clean animate">
   <div id="chat"></div>
   <script>
-    // Shows incoming chat from both platforms as one merged feed. Reads the same event stream as the dashboard.
     const params = new URLSearchParams(location.search);
-    const MAX = parseInt(params.get('max') || '12', 10);
-    const TTL = parseInt(params.get('ttl') || '60', 10) * 1000; // 0 = never fade
     const chat = document.getElementById('chat');
+    let cfg = { theme: 'clean', showAvatars: true, showBadges: true, showPlatform: true, showEmotes: true, showEvents: true, animate: true, align: 'bottom', fontSize: 20, maxMessages: 12, fadeSeconds: 60 };
+
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const bool = (k, d) => params.has(k) ? params.get(k) !== '0' && params.get(k) !== 'false' : d;
+
+    function applyConfig(c) {
+      cfg = { ...c };
+      if (params.get('theme')) cfg.theme = params.get('theme');
+      if (params.get('size')) cfg.fontSize = parseInt(params.get('size'), 10) || cfg.fontSize;
+      if (params.get('max')) cfg.maxMessages = parseInt(params.get('max'), 10) || cfg.maxMessages;
+      if (params.has('fade')) cfg.fadeSeconds = parseInt(params.get('fade'), 10) || 0;
+      if (params.has('ttl')) cfg.fadeSeconds = parseInt(params.get('ttl'), 10) || 0;
+      if (params.get('align')) cfg.align = params.get('align');
+      cfg.showAvatars = bool('avatars', cfg.showAvatars); cfg.showBadges = bool('badges', cfg.showBadges); cfg.showPlatform = bool('platform', cfg.showPlatform);
+      cfg.showEmotes = bool('emotes', cfg.showEmotes); cfg.showEvents = bool('events', cfg.showEvents); cfg.animate = bool('animate', cfg.animate);
+      document.body.className = `${cfg.theme} ${cfg.animate ? 'animate' : ''} ${cfg.align === 'top' ? 'top' : ''} ${cfg.showPlatform ? 'showplatform' : ''}`;
+      document.documentElement.style.setProperty('--size', cfg.fontSize + 'px');
+      while (chat.children.length > cfg.maxMessages) chat.removeChild(chat.firstChild);
+    }
+
+    function renderText(m) {
+      if (m.fragments && m.fragments.length) {
+        return m.fragments.map(f => f.emoteUrl && cfg.showEmotes ? `<img class="em" src="${esc(f.emoteUrl)}" alt="${esc(f.text)}" title="${esc(f.text)}">` : esc(f.text)).join('');
+      }
+      return esc(m.text);
+    }
 
     function add(e) {
       if (e.kind !== 'in') return;
+      const m = e.message || { platform: e.platform, authorName: e.author, text: e.text, kind: 'Chat' };
+      const isEvent = m.kind && m.kind !== 'Chat';
+      if (isEvent && !cfg.showEvents) return;
       const el = document.createElement('div');
-      el.className = 'm';
-      el.innerHTML = `<span class="badge ${e.platform}">${e.platform === 'YouTube' ? 'YT' : 'TW'}</span><span class="a"></span><span class="t"></span>`;
-      el.querySelector('.a').textContent = e.author || '';
-      el.querySelector('.t').textContent = e.text;
-      chat.appendChild(el);
-      while (chat.children.length > MAX) chat.removeChild(chat.firstChild);
-      if (TTL > 0) setTimeout(() => { el.classList.add('fade'); setTimeout(() => el.remove(), 1100); }, TTL);
+      el.className = `m ${m.platform} ${isEvent ? 'ev' : ''}`;
+      const badges = cfg.showBadges && m.badges ? m.badges.map(b => `<span class="bd ${esc(b)}">${esc(b === 'broadcaster' ? 'host' : b === 'moderator' ? 'mod' : b)}</span>`).join('') : '';
+      const platform = cfg.showPlatform ? `<span class="pl ${m.platform}">${m.platform === 'YouTube' ? 'YT' : 'TW'}</span>` : '';
+      const avatar = cfg.showAvatars ? (m.avatarUrl ? `<img class="av" src="${esc(m.avatarUrl)}" alt="">` : `<span class="av"></span>`) : '';
+      const color = m.color ? ` style="color:${esc(m.color)}"` : '';
+      const body = isEvent
+        ? `<span class="a"${color}>${esc(m.authorName)}</span><span class="evt">${esc(m.eventText || '')}</span>${m.eventDetail ? `<span class="chip">${esc(m.eventDetail)}</span>` : ''}${m.text ? `<div class="t">${renderText(m)}</div>` : ''}`
+        : `<span class="a"${color}>${esc(m.authorName)}</span><span class="t">${renderText(m)}</span>`;
+      el.innerHTML = `${avatar}<div class="body">${platform}${badges}${body}</div>`;
+      if (cfg.align === 'top') chat.prepend(el); else chat.appendChild(el);
+      while (chat.children.length > cfg.maxMessages) chat.removeChild(cfg.align === 'top' ? chat.lastChild : chat.firstChild);
+      if (cfg.fadeSeconds > 0) setTimeout(() => { el.classList.add('fade'); setTimeout(() => el.remove(), 1100); }, cfg.fadeSeconds * 1000);
+    }
+
+    async function loadConfig() {
+      try { applyConfig(await (await fetch('/api/overlay')).json()); } catch { applyConfig(cfg); }
     }
 
     function connect() {
@@ -42,7 +111,7 @@
       es.onmessage = ev => { try { add(JSON.parse(ev.data)); } catch {} };
       es.onerror = () => { es.close(); setTimeout(connect, 2000); };
     }
-    connect();
+    loadConfig().then(() => { connect(); setInterval(loadConfig, 5000); });
   </script>
 </body>
 </html>

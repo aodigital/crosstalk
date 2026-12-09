@@ -1,4 +1,4 @@
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 
 namespace Crosstalk.Relay;
 
@@ -14,15 +14,15 @@ public sealed class RelayLog
     readonly List<Channel<LogEntry>> _subscribers = new();
     long _seq;
 
-    public sealed record LogEntry(long Seq, DateTimeOffset At, string Kind, string? Platform, string? Author, string Text, string? Detail);
+    public sealed record LogEntry(long Seq, DateTimeOffset At, string Kind, string? Platform, string? Author, string Text, string? Detail, ChatMessage? Message = null);
 
-    public LogEntry Add(string kind, string? platform, string? author, string text, string? detail = null)
+    public LogEntry Add(string kind, string? platform, string? author, string text, string? detail = null, ChatMessage? message = null)
     {
         LogEntry entry;
         Channel<LogEntry>[] subs;
         lock (_lock)
         {
-            entry = new LogEntry(++_seq, DateTimeOffset.UtcNow, kind, platform, author, text, detail);
+            entry = new LogEntry(++_seq, DateTimeOffset.UtcNow, kind, platform, author, text, detail, message);
             _entries.AddLast(entry);
             while (_entries.Count > Capacity) _entries.RemoveFirst();
             subs = _subscribers.ToArray();

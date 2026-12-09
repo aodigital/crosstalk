@@ -236,19 +236,73 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
     {
         if (!item.TryGetProperty("snippet", out var snippet)) return null;
         var type = snippet.TryGetProperty("type", out var t) ? t.GetString() : null;
-        if (type is not ("textMessageEvent" or "superChatEvent" or "superStickerEvent")) return null;
-        if (snippet.TryGetProperty("hasDisplayContent", out var hdc) && hdc.ValueKind == JsonValueKind.False) return null;
 
         var text = snippet.TryGetProperty("displayMessage", out var dm) ? dm.GetString() ?? "" : "";
-        if (type == "textMessageEvent" && snippet.TryGetProperty("textMessageDetails", out var tmd) && tmd.TryGetProperty("messageText", out var mt))
-            text = mt.GetString() ?? text;
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        var kind = MessageKind.Chat;
+        string? detail = null;
+        switch (type)
+        {
+            case "textMessageEvent":
+                if (snippet.TryGetProperty("hasDisplayContent", out var hdc) && hdc.ValueKind == JsonValueKind.False) return null;
+                if (snippet.TryGetProperty("textMessageDetails", out var tmd) && tmd.TryGetProperty("messageText", out var mt)) text = mt.GetString() ?? text;
+                if (string.IsNullOrWhiteSpace(text)) return null;
+                break;
+            case "superChatEvent":
+            {
+                kind = MessageKind.SuperChat;
+                var d = Prop(snippet, "superChatDetails");
+                detail = Str(d, "amountDisplayString");
+                text = Str(d, "userComment") ?? "";
+                break;
+            }
+            case "superStickerEvent":
+            {
+                kind = MessageKind.SuperSticker;
+                var d = Prop(snippet, "superStickerDetails");
+                detail = Str(d, "amountDisplayString");
+                text = Str(Prop(d, "superStickerMetadata"), "altText") ?? "";
+                break;
+            }
+            case "newSponsorEvent":
+            {
+                kind = MessageKind.Membership;
+                var d = Prop(snippet, "newSponsorDetails");
+                detail = Str(d, "memberLevelName");
+                text = "";
+                break;
+            }
+            case "memberMilestoneChatEvent":
+            {
+                kind = MessageKind.MembershipMilestone;
+                var d = Prop(snippet, "memberMilestoneChatDetails");
+                var months = d.ValueKind == JsonValueKind.Object && d.TryGetProperty("memberMonth", out var mm) && mm.TryGetInt32(out var n) ? n : 0;
+                detail = months > 0 ? $"{months} months" : Str(d, "memberLevelName");
+                text = Str(d, "userComment") ?? "";
+                break;
+            }
+            case "membershipGiftingEvent":
+            {
+                kind = MessageKind.MembershipGift;
+                var d = Prop(snippet, "membershipGiftingDetails");
+                var count = d.ValueKind == JsonValueKind.Object && d.TryGetProperty("giftMembershipsCount", out var gc) && gc.TryGetInt32(out var n) ? n : 1;
+                detail = $"{count} memberships";
+                text = "";
+                break;
+            }
+            default:
+                return null;
+        }
 
         var author = item.TryGetProperty("authorDetails", out var a) ? a : default;
-        var authorId = author.ValueKind == JsonValueKind.Object && author.TryGetProperty("channelId", out var cid) ? cid.GetString() ?? "" : snippet.TryGetProperty("authorChannelId", out var ac) ? ac.GetString() ?? "" : "";
-        var name = author.ValueKind == JsonValueKind.Object && author.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
-        var isMod = author.ValueKind == JsonValueKind.Object && author.TryGetProperty("isChatModerator", out var im) && im.ValueKind == JsonValueKind.True;
-        var isOwner = author.ValueKind == JsonValueKind.Object && author.TryGetProperty("isChatOwner", out var io) && io.ValueKind == JsonValueKind.True;
+        var authorId = Str(author, "channelId") ?? Str(snippet, "authorChannelId") ?? "";
+        var name = Str(author, "displayName") ?? "";
+        var isMod = Flag(author, "isChatModerator");
+        var isOwner = Flag(author, "isChatOwner");
+        var badges = new List<string>();
+        if (isOwner) badges.Add("broadcaster");
+        if (isMod) badges.Add("moderator");
+        if (Flag(author, "isChatSponsor")) badges.Add("member");
+        if (Flag(author, "isVerified")) badges.Add("verified");
         var published = snippet.TryGetProperty("publishedAt", out var pa) && pa.TryGetDateTimeOffset(out var dto) ? dto : DateTimeOffset.UtcNow;
 
         return new ChatMessage(
@@ -258,10 +312,20 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
             name,
             text,
             published,
-            EmoteOnly: CustomEmojiOnly().IsMatch(text),
+            EmoteOnly: kind == MessageKind.Chat && CustomEmojiOnly().IsMatch(text),
             AuthorIsModerator: isMod,
-            AuthorIsBroadcaster: isOwner);
+            AuthorIsBroadcaster: isOwner,
+            Kind: kind,
+            EventText: kind == MessageKind.Chat ? null : EventDescriptions.Describe(kind, detail),
+            EventDetail: detail,
+            AvatarUrl: Str(author, "profileImageUrl"),
+            Badges: badges,
+            Fragments: text.Length > 0 ? [new Fragment(text)] : null);
     }
+
+    static JsonElement Prop(JsonElement el, string name) => el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) ? v : default;
+    static string? Str(JsonElement el, string name) => el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    static bool Flag(JsonElement el, string name) => el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
 
     /// <summary>
     /// Splits a streamed body into top-level JSON objects as they arrive, whether YouTube separates

@@ -1,4 +1,4 @@
-using Crosstalk.Relay;
+﻿using Crosstalk.Relay;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Crosstalk.Tests;

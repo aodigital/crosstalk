@@ -1,4 +1,4 @@
-using Crosstalk.Config;
+﻿using Crosstalk.Config;
 using Crosstalk.Credentials;
 using Crosstalk.Platforms.Twitch;
 using Crosstalk.Platforms.YouTube;
@@ -132,27 +132,63 @@ public sealed class RelayEngine : BackgroundService
             return "dropped: echo of our own relay";
         }
 
-        _log.Add("in", platformName, msg.AuthorName, msg.Text);
+        _log.Add("in", platformName, msg.AuthorName, msg.Summary, msg.IsEvent ? msg.EventDetail : null, msg);
 
         if (TryHandleModCommand(msg, out var commandResult)) return commandResult;
+        if (await TryHandleBothCommandAsync(msg, ct) is { } bothResult) return bothResult;
 
         if (_moderation.IsBlocked(msg, out var blockReason)) return Drop(msg, blockReason);
 
         var streamerName = creds.Twitch.AccountName ?? creds.YouTube.AccountName;
+        var target = msg.Platform == Platform.Twitch ? Platform.YouTube : Platform.Twitch;
+
+        if (msg.IsEvent)
+        {
+            // Events skip the noise filters: a Super Chat with no text is still worth announcing.
+            if (!settings.AnnounceEvents) return Drop(msg, "event announcements are off");
+            if (target == Platform.YouTube && !settings.RelayTwitchToYouTube) return Drop(msg, "Twitch -> YouTube is off");
+            if (target == Platform.Twitch && !settings.RelayYouTubeToTwitch) return Drop(msg, "YouTube -> Twitch is off");
+            return await DeliverAsync(msg, target, FormatEventLine(settings, msg), priority: true, settings, creds, ct);
+        }
+
         var verdict = _filter.Evaluate(msg, settings, streamerName);
         if (!verdict.Relay) return Drop(msg, verdict.Reason ?? "filtered");
 
-        var target = msg.Platform == Platform.Twitch ? Platform.YouTube : Platform.Twitch;
         if (target == Platform.YouTube && !settings.RelayTwitchToYouTube) return Drop(msg, "Twitch -> YouTube is off");
         if (target == Platform.Twitch && !settings.RelayYouTubeToTwitch) return Drop(msg, "YouTube -> Twitch is off");
 
-        var line = FormatLine(settings, msg);
+        return await DeliverAsync(msg, target, FormatLine(settings, msg), priority: false, settings, creds, ct);
+    }
 
+    /// <summary>
+    /// Posts a line the streamer or a moderator typed in the dock (or with !both) to the chosen platforms.
+    /// Goes through quota and shadow mode like everything else, but never through the filters.
+    /// </summary>
+    public async Task<string> SayAsync(string text, IReadOnlyCollection<Platform> targets, string author, CancellationToken ct)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return "nothing to send";
+        var settings = _settings.Get();
+        var creds = _store.Get();
+        var results = new List<string>();
+        foreach (var target in targets.Distinct())
+        {
+            var origin = new ChatMessage(target == Platform.Twitch ? Platform.YouTube : Platform.Twitch, Guid.NewGuid().ToString("N"), "crosstalk", author, text, DateTimeOffset.UtcNow);
+            var line = text.Length <= settings.MaxMessageLength ? text : text[..(settings.MaxMessageLength - 1)] + "…";
+            results.Add($"{target}: {await DeliverAsync(origin, target, line, priority: true, settings, creds, ct)}");
+        }
+        return string.Join(", ", results);
+    }
+
+    /// <summary>Quota check, shadow mode, send, bookkeeping. Priority lines ignore conserve mode (events, the streamer's own posts).</summary>
+    async Task<string> DeliverAsync(ChatMessage msg, Platform target, string line, bool priority, RelaySettings settings, CredentialSet creds, CancellationToken ct)
+    {
+        var streamerName = creds.Twitch.AccountName ?? creds.YouTube.AccountName;
         if (target == Platform.YouTube)
         {
             var q = _quota.Current();
             if (q.Mode == QuotaMeter.Mode.Exhausted) return Drop(msg, $"YouTube quota reserve reached ({q.Remaining} units left)");
-            if (q.Mode == QuotaMeter.Mode.Conserve && !MessageFilter.MentionsStreamer(msg, streamerName)) return Drop(msg, "quota conserve mode: not a mention");
+            if (q.Mode == QuotaMeter.Mode.Conserve && !priority && !MessageFilter.MentionsStreamer(msg, streamerName)) return Drop(msg, "quota conserve mode: not a mention");
             if (!_quota.CanAfford(YouTubeApi.CostInsertMessage)) return Drop(msg, "not enough YouTube quota left");
             if (string.IsNullOrWhiteSpace(settings.YouTubeLiveChatId)) return Drop(msg, "no YouTube live chat selected");
             if (!creds.YouTube.IsAuthorized) return Drop(msg, "YouTube not authorized");
@@ -193,6 +229,19 @@ public sealed class RelayEngine : BackgroundService
         }
     }
 
+    /// <summary>!both text: the streamer or a moderator posts the same line to both platforms at once.</summary>
+    async Task<string?> TryHandleBothCommandAsync(ChatMessage msg, CancellationToken ct)
+    {
+        var text = msg.Text.Trim();
+        if (!text.StartsWith("!both ", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!(msg.AuthorIsModerator || msg.AuthorIsBroadcaster)) return null;
+        var body = text[6..].Trim();
+        if (body.Length == 0) return "nothing to send";
+        // It was already said on the platform it came from; only the other one needs it.
+        var other = msg.Platform == Platform.Twitch ? Platform.YouTube : Platform.Twitch;
+        return "!both -> " + await SayAsync(body, [other], msg.AuthorName, ct);
+    }
+
     /// <summary>
     /// Moderators and the streamer can manage the cross-platform blocklist from either chat:
     /// !relayblock name, !relayunblock name, !relayblocked. Never relayed, never counted as drops.
@@ -227,6 +276,18 @@ public sealed class RelayEngine : BackgroundService
             default:
                 return false;
         }
+    }
+
+    public static string FormatEventLine(RelaySettings settings, ChatMessage msg)
+    {
+        var text = string.IsNullOrWhiteSpace(msg.Text) ? "" : ": " + msg.Text.Trim();
+        var line = settings.EventFormat
+            .Replace("{platform}", msg.Platform == Platform.YouTube ? "YT" : "Twitch", StringComparison.OrdinalIgnoreCase)
+            .Replace("{author}", msg.AuthorName, StringComparison.OrdinalIgnoreCase)
+            .Replace("{event}", msg.EventText ?? msg.Kind.ToString(), StringComparison.OrdinalIgnoreCase)
+            .Replace("{text}", text, StringComparison.OrdinalIgnoreCase);
+        line = line.ReplaceLineEndings(" ");
+        return line.Length <= settings.MaxMessageLength ? line : line[..(settings.MaxMessageLength - 1)] + "…";
     }
 
     public static string FormatLine(RelaySettings settings, ChatMessage msg)

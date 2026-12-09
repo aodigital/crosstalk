@@ -60,6 +60,7 @@ builder.Services.AddSingleton<TwitchApi>();
 builder.Services.AddSingleton<YouTubeAuth>();
 builder.Services.AddSingleton<YouTubeApi>();
 builder.Services.AddSingleton<ModerationStore>();
+builder.Services.AddSingleton<ModerationActions>();
 builder.Services.AddSingleton<TwitchModerationSource>();
 builder.Services.AddSingleton<TwitchChatSource>();
 builder.Services.AddSingleton<YouTubeChatSource>();
@@ -71,7 +72,11 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateChecker>());
 var app = builder.Build();
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// The UI ships inside the exe and changes with every release: make browsers (and OBS) re-check instead of caching stale pages.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+});
 app.MapApi();
 
 var url = $"http://127.0.0.1:{port}/";

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crosstalk dock</title>
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    /* Both chats in one panel, for an OBS custom browser dock (View > Docks > Custom Browser Docks). Also fine in a normal browser tab. */
+    :root { --bg: #0f1116; --panel: #171a22; --panel-2: #1e222c; --line: #2a2f3c; --text: #e6e8ee; --muted: #9aa1b2; --accent: #7c5cff; --ok: #5ad17a; --warn: #ffb547; --bad: #ff6b6b; --tw: #9146ff; --yt: #ff0033; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { display: grid; grid-template-rows: auto 1fr auto; }
+    header { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+    header .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 6px; }
+    header .dot.ok { background: var(--ok); } header .dot.warn { background: var(--warn); }
+    header .sp { flex: 1; }
+    button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 7px; padding: 4px 9px; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #list { overflow-y: auto; padding: 6px 0; scroll-behavior: smooth; }
+    .m { display: flex; gap: 8px; padding: 5px 10px; position: relative; border-left: 3px solid transparent; }
+    .m:hover { background: var(--panel); }
+    .m.Twitch { border-left-color: var(--tw); } .m.YouTube { border-left-color: var(--yt); }
+    .m.ev { background: linear-gradient(90deg, rgba(255,181,71,0.14), transparent); }
+    .m.sys { color: var(--muted); font-size: 12px; padding-left: 13px; } .m.err { color: var(--bad); }
+    .av { width: 26px; height: 26px; border-radius: 50%; flex: 0 0 auto; background: #333; object-fit: cover; }
+    .body { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+    .a { font-weight: 700; margin-right: 5px; }
+    .bd { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 3px; margin-right: 4px; background: #3a3f4d; text-transform: uppercase; vertical-align: 1px; }
+    .bd.broadcaster { background: #e91916; } .bd.moderator { background: #00ad03; } .bd.vip { background: #e005b9; } .bd.member, .bd.subscriber, .bd.founder { background: #2ba640; } .bd.verified { background: #1da1f2; }
+    .chip { display: inline-block; font-size: 11px; font-weight: 800; padding: 0 7px; border-radius: 9px; background: var(--warn); color: #1a1200; margin-left: 5px; }
+    .t img.em { height: 22px; vertical-align: middle; }
+    .time { color: var(--muted); font-size: 11px; margin-left: 6px; }
+    .acts { display: none; position: absolute; right: 8px; top: 3px; gap: 4px; }
+    .m:hover .acts { display: flex; }
+    .acts button { padding: 1px 7px; font-size: 11px; }
+    .acts button.danger { border-color: #6b2a2a; color: #ffb3b3; }
+    .acts button.confirm { background: var(--bad); border-color: var(--bad); color: #fff; }
+    footer { padding: 8px 10px; background: var(--panel); border-top: 1px solid var(--line); display: grid; gap: 6px; }
+    footer .row { display: flex; gap: 8px; align-items: center; }
+    footer input[type=text] { flex: 1; font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; }
+    footer label { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+    #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line); padding: 6px 12px; border-radius: 8px; font-size: 12px; max-width: 90%; }
+    #toast.bad { border-color: var(--bad); color: #ffb3b3; } #toast[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <span id="relay"><span class="dot"></span>Relay</span>
+    <span id="quota"></span>
+    <span class="sp"></span>
+    <button id="toggle">Start relay</button>
+  </header>
+  <div id="list"></div>
+  <footer>
+    <div class="row">
+      <input type="text" id="text" placeholder="Say something in both chats…" maxlength="500" autocomplete="off">
+      <button class="primary" id="send">Send</button>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="toTwitch" checked> Twitch</label>
+      <label><input type="checkbox" id="toYouTube" checked> YouTube</label>
+      <span class="sp"></span>
+      <label title="Shadow mode logs what would be sent without posting">Shadow mode: <strong id="shadow">?</strong></label>
+    </div>
+  </footer>
+  <div id="toast" hidden></div>
+  <script>
+    const $ = s => document.querySelector(s);
+    const list = $('#list');
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    let state = null, seq = 0, stuck = true;
+
+    async function api(method, path, body) {
+      const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
+    }
+    function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 3500); }
+
+    list.addEventListener('scroll', () => { stuck = list.scrollTop + list.clientHeight >= list.scrollHeight - 40; });
+    function stick() { if (stuck) list.scrollTop = list.scrollHeight; }
+
+    function renderText(m) {
+      if (m.fragments && m.fragments.length) return m.fragments.map(f => f.emoteUrl ? `<img class="em" src="${esc(f.emoteUrl)}" alt="${esc(f.text)}" title="${esc(f.text)}">` : esc(f.text)).join('');
+      return esc(m.text);
+    }
+
+    function add(e) {
+      if (e.seq) seq = Math.max(seq, e.seq);
+      const time = new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      let el;
+      if (e.kind === 'in') {
+        const m = e.message || { platform: e.platform, authorName: e.author, authorId: '', text: e.text, kind: 'Chat', id: '' };
+        const ev = m.kind && m.kind !== 'Chat';
+        el = document.createElement('div');
+        el.className = `m ${m.platform} ${ev ? 'ev' : ''}`;
+        const badges = (m.badges || []).map(b => `<span class="bd ${esc(b)}">${esc(b === 'broadcaster' ? 'host' : b === 'moderator' ? 'mod' : b)}</span>`).join('');
+        const name = `<span class="a" ${m.color ? `style="color:${esc(m.color)}"` : ''}>${esc(m.authorName)}</span>`;
+        const body = ev
+          ? `${name}<span>${esc(m.eventText || '')}</span>${m.eventDetail ? `<span class="chip">${esc(m.eventDetail)}</span>` : ''}${m.text ? `<div class="t">${renderText(m)}</div>` : ''}`
+          : `${name}<span class="t">${renderText(m)}</span>`;
+        const canAct = m.authorId && !m.authorIsBroadcaster;
+        el.innerHTML = `${m.avatarUrl ? `<img class="av" src="${esc(m.avatarUrl)}" alt="">` : '<span class="av"></span>'}
+          <div class="body">${badges}${body}<span class="time">${time}</span></div>
+          ${canAct ? `<div class="acts">
+            <button data-act="block" title="Stop relaying this person on all platforms">Block</button>
+            <button data-act="timeout" title="10 minute timeout on ${esc(m.platform)}">10m</button>
+            <button data-act="delete" title="Delete this message on ${esc(m.platform)}">Del</button>
+            <button data-act="ban" class="danger" title="Ban on ${esc(m.platform)}">Ban</button></div>` : ''}`;
+        el.querySelectorAll('[data-act]').forEach(b => b.onclick = () => act(b, m));
+      } else if (e.kind === 'system' || e.kind === 'error') {
+        el = document.createElement('div');
+        el.className = 'm sys' + (e.kind === 'error' ? ' err' : '');
+        el.textContent = `${time} · ${e.author ? e.author + ': ' : ''}${e.text}${e.detail ? ' — ' + e.detail : ''}`;
+      } else return;
+      list.appendChild(el);
+      while (list.children.length > 400) list.removeChild(list.firstChild);
+      stick();
+    }
+
+    async function act(btn, m) {
+      const action = btn.dataset.act;
+      if ((action === 'ban' || action === 'delete') && !btn.classList.contains('confirm')) {
+        const label = btn.textContent; btn.classList.add('confirm'); btn.textContent = 'Sure?';
+        setTimeout(() => { btn.classList.remove('confirm'); btn.textContent = label; }, 3000);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const r = await api('POST', '/moderate', { platform: m.platform, authorId: m.authorId, authorName: m.authorName, action, messageId: m.id, seconds: action === 'timeout' ? 600 : null });
+        toast(r.outcome);
+      } catch (err) { toast(err.message, true); }
+      btn.disabled = false;
+    }
+
+    async function send() {
+      const text = $('#text').value.trim(); if (!text) return;
+      const platforms = [];
+      if ($('#toTwitch').checked) platforms.push('Twitch');
+      if ($('#toYouTube').checked) platforms.push('YouTube');
+      if (platforms.length === 0) return toast('Pick at least one platform', true);
+      $('#send').disabled = true;
+      try { const r = await api('POST', '/relay/say', { text, platforms }); toast(r.outcome); $('#text').value = ''; }
+      catch (err) { toast(err.message, true); }
+      $('#send').disabled = false;
+      $('#text').focus();
+    }
+    $('#send').onclick = send;
+    $('#text').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+
+    $('#toggle').onclick = async () => {
+      try { await api('POST', state.relay.running ? '/relay/stop' : '/relay/start'); await refresh(); } catch (err) { toast(err.message, true); }
+    };
+
+    async function refresh() {
+      try { state = await api('GET', '/status'); } catch { return; }
+      const r = state.relay, q = state.quota, s = state.settings;
+      $('#relay').innerHTML = `<span class="dot ${r.running ? (s.shadowMode ? 'warn' : 'ok') : ''}"></span>${r.running ? (s.shadowMode ? 'Relay: shadow' : 'Relay: live') : 'Relay: stopped'} · TW ${esc(r.twitch.state)} · YT ${esc(r.youTube.state)}`;
+      $('#quota').textContent = `YT quota ${q.remaining.toLocaleString()} left`;
+      $('#toggle').textContent = r.running ? 'Stop relay' : 'Start relay';
+      $('#shadow').textContent = s.shadowMode ? 'on' : 'off';
+    }
+
+    function connect() {
+      const es = new EventSource('/api/events');
+      es.onmessage = ev => { try { add(JSON.parse(ev.data)); } catch {} };
+      es.onerror = () => { es.close(); setTimeout(connect, 2000); };
+    }
+
+    (async () => {
+      await refresh();
+      try { (await api('GET', '/log?after=0')).forEach(add); } catch {}
+      connect();
+      setInterval(refresh, 4000);
+      list.scrollTop = list.scrollHeight;
+    })();
+  </script>
+</body>
+</html>
