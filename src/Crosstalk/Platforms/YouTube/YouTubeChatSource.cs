@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -9,9 +10,12 @@ using Crosstalk.Relay;
 namespace Crosstalk.Platforms.YouTube;
 
 /// <summary>
-/// Reads the selected live chat through liveChatMessages.streamList: one long-lived HTTP response
-/// that YouTube keeps appending to. Costs 5 quota units per connection instead of 5 per poll.
-/// Follows the live chat selected on the dashboard and reconnects with the last page token.
+/// Reads the selected live chat through liveChatMessages.streamList: an HTTP response that YouTube
+/// keeps appending to. In practice YouTube ends the response every ten seconds or so and the client
+/// resumes with the last page token, which costs 5 quota units each time, so a quiet chat is resumed
+/// with a growing pause (longer again in Conserve mode) and a busy one straight away. Nothing is lost
+/// in the pause: the page token picks up exactly where the previous response stopped.
+/// Follows the live chat selected on the dashboard.
 /// </summary>
 public sealed partial class YouTubeChatSource : ChatSourceBase
 {
@@ -48,6 +52,8 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
         var backoff = TimeSpan.FromSeconds(1);
         string? pageToken = null;
         string? streamingChatId = null;
+        var announce = true;      // log the next successful connection (first one, or first after trouble)
+        var idleRotations = 0;    // consecutive server-side rotations that delivered nothing
 
         while (!ct.IsCancellationRequested)
         {
@@ -81,20 +87,24 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
 
             try
             {
-                SetStatus(pageToken is null ? "Connecting" : "Reconnecting", settings.YouTubeVideoTitle);
-                var (nextToken, ended) = await StreamAsync(chatId, pageToken, onMessage, linked.Token);
+                if (announce || pageToken is null) SetStatus(pageToken is null ? "Connecting" : "Reconnecting", settings.YouTubeVideoTitle);
+                var (nextToken, ended, delivered) = await StreamAsync(chatId, pageToken, announce, onMessage, linked.Token);
                 backoff = TimeSpan.FromSeconds(1);
+                announce = false;
                 if (ended)
                 {
                     SetStatus("Ended", "The live chat ended");
                     ClearSelection(chatId);
                     pageToken = null;
+                    announce = true;
                 }
                 else
                 {
+                    // Routine rotation: YouTube ended the response with a token to resume from. Stay "Connected".
                     pageToken = nextToken;
-                    SetStatus("Reconnecting", "YouTube closed the stream");
-                    if (!await DelayAsync(TimeSpan.FromSeconds(1), ct)) break;
+                    idleRotations = delivered > 0 ? 0 : idleRotations + 1;
+                    var pause = ResumePause(idleRotations, _quota.Current().Mode);
+                    if (pause > TimeSpan.Zero && !await DelayAsync(pause, ct)) break;
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -105,6 +115,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
             {
                 // Chat selection changed: loop around and pick up the new id.
                 pageToken = null;
+                announce = true;
             }
             catch (YouTubeAuthException ex)
             {
@@ -128,6 +139,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
                     continue;
                 }
                 SetStatus("Reconnecting", ex.Message);
+                announce = true;
                 _log.LogWarning("YouTube chat reader error ({Message}); retrying in {Delay}s", ex.Message, backoff.TotalSeconds);
                 if (!await DelayAsync(backoff, ct)) break;
                 backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
@@ -135,6 +147,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
             catch (Exception ex)
             {
                 SetStatus("Reconnecting", ex.Message);
+                announce = true;
                 _log.LogWarning("YouTube chat reader dropped ({Message}); retrying in {Delay}s", ex.Message, backoff.TotalSeconds);
                 if (!await DelayAsync(backoff, ct)) break;
                 backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
@@ -146,6 +159,24 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
             }
         }
         SetStatus("Stopped");
+    }
+
+    /// <summary>
+    /// How long to wait before resuming after YouTube ends a response that carried no messages.
+    /// Busy chat resumes at once; quiet chat backs off to a few seconds (longer when quota is short),
+    /// which cuts the 5-unit reconnects by two thirds or more while adding at most that pause of latency.
+    /// </summary>
+    internal static TimeSpan ResumePause(int idleRotations, QuotaMeter.Mode mode)
+    {
+        if (idleRotations <= 0) return TimeSpan.Zero;
+        var cap = mode switch
+        {
+            QuotaMeter.Mode.Conserve => TimeSpan.FromSeconds(20),
+            QuotaMeter.Mode.Exhausted => TimeSpan.FromSeconds(60),
+            _ => TimeSpan.FromSeconds(6),
+        };
+        var seconds = Math.Min(cap.TotalSeconds, Math.Pow(2, Math.Min(idleRotations - 1, 6)));
+        return TimeSpan.FromSeconds(seconds);
     }
 
     async Task WatchForChatChangeAsync(string chatId, CancellationTokenSource cts)
@@ -167,7 +198,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
     });
 
     /// <summary>Holds one streaming connection open and delivers messages until YouTube closes it.</summary>
-    async Task<(string? NextPageToken, bool Ended)> StreamAsync(string chatId, string? pageToken, Func<ChatMessage, CancellationToken, Task> onMessage, CancellationToken ct)
+    async Task<(string? NextPageToken, bool Ended, int Delivered)> StreamAsync(string chatId, string? pageToken, bool announce, Func<ChatMessage, CancellationToken, Task> onMessage, CancellationToken ct)
     {
         var token = await _auth.GetAccessTokenAsync(ct);
         var url = $"{StreamUrl}?liveChatId={Uri.EscapeDataString(chatId)}&part=id,snippet,authorDetails&maxResults=500";
@@ -175,7 +206,7 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
 
         _quota.Record(YouTubeApi.CostStreamList, "liveChatMessages.streamList");
         var client = _http.CreateClient(HttpClientName);
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url) { Version = HttpVersion.Version20, VersionPolicy = HttpVersionPolicy.RequestVersionOrLower };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!res.IsSuccessStatusCode)
@@ -186,13 +217,20 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
         string? nextToken = pageToken;
         var ended = false;
         var first = true;
+        var delivered = 0;
 
         await using var stream = await res.Content.ReadAsStreamAsync(ct);
         await foreach (var json in ReadJsonObjectsAsync(stream, ct))
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (first) { _log.LogInformation("YouTube chat stream connected ({Mode})", isResume ? "resumed" : "fresh"); SetStatus("Connected", _settings.Get().YouTubeVideoTitle); first = false; }
+            if (first)
+            {
+                if (announce) _log.LogInformation("YouTube chat stream connected ({Mode}, HTTP/{Version})", isResume ? "resumed" : "fresh", res.Version);
+                else _log.LogDebug("YouTube chat stream resumed");
+                SetStatus("Connected", _settings.Get().YouTubeVideoTitle);
+                first = false;
+            }
 
             if (root.TryGetProperty("nextPageToken", out var npt) && npt.ValueKind == JsonValueKind.String) nextToken = npt.GetString();
             if (root.TryGetProperty("offlineAt", out var off) && off.ValueKind == JsonValueKind.String) ended = true;
@@ -207,11 +245,12 @@ public sealed partial class YouTubeChatSource : ChatSourceBase
                 if (!isResume && msg.Timestamp < connectedAt - BacklogGrace) { MarkSeen(msg.Id); continue; }
                 if (!MarkSeen(msg.Id)) continue;
                 CountMessage();
+                delivered++;
                 await onMessage(msg, ct);
             }
             if (ended) break;
         }
-        return (nextToken, ended);
+        return (nextToken, ended, delivered);
     }
 
     /// <summary>Mirrors YouTube bans and timeouts into the blocklist. Returns true when the item was a ban event.</summary>

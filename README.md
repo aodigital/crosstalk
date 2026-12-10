@@ -30,8 +30,9 @@ Feature-complete for a first round of real-stream testing. Working today:
   streamer's own authorization grants it channel access); on YouTube, whichever account signs in
   is the one that posts, so a bot channel just signs in instead of the streamer.
 - Live chat readers: Twitch via EventSub over WebSocket (keepalive, reconnect, re-subscribe) and
-  YouTube via the `liveChatMessages.streamList` streaming endpoint (5 units per connection, resumes
-  with the last page token, follows the live chat selected on the dashboard).
+  YouTube via the `liveChatMessages.streamList` streaming endpoint (YouTube ends each response after
+  roughly ten seconds; Crosstalk resumes with the last page token, pausing a few seconds first when
+  chat is quiet to save quota, and follows the live chat selected on the dashboard).
 - Relay pipeline: echo suppression, noise filtering, direction toggles, YouTube quota budget with
   conserve/exhausted modes, shadow mode (log only), formatted sends to both platforms.
 - Dashboard with live activity log, quota meter, live chat selection, and a test injector that
@@ -134,9 +135,12 @@ Delete the folder to reset the app completely.
 ## How the YouTube quota is handled
 
 Google gives every Cloud project 10,000 YouTube Data API units per day, free, resetting at
-midnight Pacific. Posting one chat message costs 20 units, so the default allowance is roughly
-480 relayed Twitch messages a day. Reading chat through `streamList` costs 5 units per connection,
-which is negligible. Crosstalk:
+midnight Pacific. Posting one chat message costs 20 units. Reading chat through `streamList`
+costs 5 units per connection, and YouTube ends each connection after about ten seconds, so a
+busy chat costs on the order of 1,500 units an hour to read and a quiet one less, because
+Crosstalk waits a few seconds before resuming when nothing came through. In practice the free
+allowance covers a few hours of streaming plus a couple of hundred relayed messages a day; the
+Settings page explains how to ask Google for more. Crosstalk:
 
 - records every unit it spends and shows the balance on the dashboard;
 - never spends below a configurable **reserve** (default 500) so reads keep working;

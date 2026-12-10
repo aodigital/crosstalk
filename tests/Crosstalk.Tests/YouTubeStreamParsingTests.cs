@@ -111,4 +111,18 @@ public class YouTubeStreamParsingTests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Theory]
+    [InlineData(0, QuotaMeter.Mode.Normal, 0)]      // messages flowed: resume at once
+    [InlineData(1, QuotaMeter.Mode.Normal, 1)]
+    [InlineData(2, QuotaMeter.Mode.Normal, 2)]
+    [InlineData(3, QuotaMeter.Mode.Normal, 4)]
+    [InlineData(4, QuotaMeter.Mode.Normal, 6)]      // capped
+    [InlineData(10, QuotaMeter.Mode.Normal, 6)]
+    [InlineData(10, QuotaMeter.Mode.Conserve, 20)]
+    [InlineData(10, QuotaMeter.Mode.Exhausted, 60)]
+    public void Quiet_chat_resumes_with_a_growing_pause(int idle, QuotaMeter.Mode mode, int expectedSeconds)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), YouTubeChatSource.ResumePause(idle, mode));
+    }
 }
