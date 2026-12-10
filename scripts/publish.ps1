@@ -24,5 +24,7 @@ Get-ChildItem $out -Exclude 'Crosstalk.exe' | Remove-Item -Recurse -Force
 Copy-Item (Join-Path $root 'README.md') $out
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+[IO.File]::WriteAllText("$zip.sha256", "$hash  $(Split-Path $zip -Leaf)`n", [Text.Encoding]::ASCII)
 $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
 Write-Host "Done: $zip ($size MB)"

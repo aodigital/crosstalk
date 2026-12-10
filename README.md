@@ -66,8 +66,10 @@ Feature-complete for a first round of real-stream testing. Working today:
   settings page shows and edits it.
 - Runs quietly: no console window, a tray icon (open dashboard, start/stop relay, copy overlay URL,
   start with Windows, exit), one instance per port, optional start-with-Windows entry.
-- Update notice: checks the newest GitHub release every few hours and shows a banner with a link.
-  Nothing is downloaded automatically.
+- Updates from inside the app: checks the newest GitHub release every few hours and shows a banner.
+  Click Update and Crosstalk downloads the zip, checks it against the SHA-256 the release publishes,
+  then asks before restarting into the new version. The previous exe is kept as `Crosstalk.exe.old`
+  and Settings has a Roll back button. Nothing is downloaded without the click.
 - Diagnostics: daily log files, a redacted diagnostics report, and an "open log folder" button.
 
 Not yet done:
@@ -108,8 +110,9 @@ Launching a second copy just opens the dashboard of the one already running.
 
 runs the tests, publishes a single self-contained `Crosstalk.exe` (web files embedded, no
 install) and zips it into `dist\`. Pushing a tag such as `v0.2.0` makes the `Release` GitHub
-Actions workflow do the same and attach the zip to a GitHub Release, which is what the in-app
-update notice reads. Updating is: download the new zip, replace `Crosstalk.exe`. Settings,
+Actions workflow do the same and attach the zip and its `.sha256` to a GitHub Release, which is
+what the in-app updater reads. The checksum asset is required: without it the app refuses to
+install the release and points at the release page instead. Settings,
 credentials and the blocklist live in the Windows profile, not next to the exe, so they survive.
 
 ## Where data lives

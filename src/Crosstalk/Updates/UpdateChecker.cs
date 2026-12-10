@@ -22,12 +22,13 @@ public static class AppVersion
     }
 }
 
-public sealed record UpdateState(string CurrentVersion, string? LatestVersion, string? Url, string? Name, bool Available, DateTimeOffset? CheckedAt, string? Error);
+public sealed record UpdateState(string CurrentVersion, string? LatestVersion, string? Url, string? Name, bool Available, DateTimeOffset? CheckedAt, string? Error,
+    string? ZipUrl = null, string? ChecksumUrl = null, long? ZipSize = null);
 
 /// <summary>
 /// Looks at the newest GitHub release every few hours and tells the dashboard when a newer version exists.
-/// Nothing is downloaded or installed: the streamer gets a link, swaps the exe, and keeps their settings
-/// (they live in %LOCALAPPDATA%\Crosstalk, not next to the exe).
+/// Nothing is downloaded until the streamer clicks Update; <see cref="SelfUpdater"/> does that part.
+/// Settings live in %LOCALAPPDATA%\Crosstalk, not next to the exe, so they survive the swap.
 /// </summary>
 public sealed class UpdateChecker : BackgroundService
 {
@@ -40,6 +41,7 @@ public sealed class UpdateChecker : BackgroundService
     readonly ILogger<UpdateChecker> _log;
     readonly object _lock = new();
     UpdateState _state = new(AppVersion.Current, null, null, null, false, null, null);
+    public const string ZipSuffix = "-win-x64.zip";
 
     public UpdateChecker(IHttpClientFactory http, SettingsStore settings, ILogger<UpdateChecker> log)
     {
@@ -77,13 +79,8 @@ public sealed class UpdateChecker : BackgroundService
             else
             {
                 using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-                var root = doc.RootElement;
-                var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-                var url = root.TryGetProperty("html_url", out var u) ? u.GetString() : null;
-                var name = root.TryGetProperty("name", out var n) ? n.GetString() : null;
-                var latest = tag.TrimStart('v', 'V');
-                next = new UpdateState(AppVersion.Current, latest, url ?? ReleasesPage, name, IsNewer(latest, AppVersion.Current), DateTimeOffset.UtcNow, null);
-                if (next.Available) _log.LogInformation("Crosstalk {Latest} is available (running {Current}): {Url}", latest, AppVersion.Current, next.Url);
+                next = ParseRelease(doc.RootElement);
+                if (next.Available) _log.LogInformation("Crosstalk {Latest} is available (running {Current}): {Url}", next.LatestVersion, AppVersion.Current, next.Url);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
@@ -92,6 +89,26 @@ public sealed class UpdateChecker : BackgroundService
         }
         lock (_lock) _state = next;
         return next;
+    }
+
+    internal static UpdateState ParseRelease(JsonElement root)
+    {
+        var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+        var url = root.TryGetProperty("html_url", out var u) ? u.GetString() : null;
+        var name = root.TryGetProperty("name", out var n) ? n.GetString() : null;
+        var latest = tag.TrimStart('v', 'V');
+        string? zipUrl = null, sumUrl = null; long? size = null;
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in assets.EnumerateArray())
+            {
+                var an = a.TryGetProperty("name", out var nn) ? nn.GetString() ?? "" : "";
+                var dl = a.TryGetProperty("browser_download_url", out var du) ? du.GetString() : null;
+                if (an.EndsWith(ZipSuffix, StringComparison.OrdinalIgnoreCase)) { zipUrl = dl; size = a.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var l) ? l : null; }
+                else if (an.EndsWith(ZipSuffix + ".sha256", StringComparison.OrdinalIgnoreCase)) sumUrl = dl;
+            }
+        }
+        return new UpdateState(AppVersion.Current, latest, url ?? ReleasesPage, name, IsNewer(latest, AppVersion.Current), DateTimeOffset.UtcNow, null, zipUrl, sumUrl, size);
     }
 
     internal static bool IsNewer(string candidate, string current)

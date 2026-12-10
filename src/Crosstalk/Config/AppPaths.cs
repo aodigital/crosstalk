@@ -13,6 +13,7 @@ public static class AppPaths
     public static string ModerationFile => Path.Combine(DataDir, "moderation.json");
     public static string SessionsDir => Path.Combine(DataDir, "sessions");
     public static string IdentitiesFile => Path.Combine(DataDir, "identities.json");
+    public static string UpdatesDir => Path.Combine(DataDir, "updates");
 
     public static void EnsureDirs() => Directory.CreateDirectory(DataDir);
 }

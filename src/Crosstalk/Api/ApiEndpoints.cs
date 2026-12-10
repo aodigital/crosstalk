@@ -49,8 +49,9 @@ public static class ApiEndpoints
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/status", (CredentialStore store, SettingsStore settings, QuotaMeter quota, RelayEngine relay, AppOptions opt, UpdateChecker updates, StreamWatcher watcher) => Results.Ok(new
+        api.MapGet("/status", (CredentialStore store, SettingsStore settings, QuotaMeter quota, RelayEngine relay, AppOptions opt, UpdateChecker updates, StreamWatcher watcher, SelfUpdater updater) => Results.Ok(new
         {
+            updater = updater.State,
             autoStart = watcher.Status,
             lastSession = relay.LastSession,
             session = relay.GetState().Running ? relay.CurrentSession : null,
@@ -272,6 +273,11 @@ public static class ApiEndpoints
             return Results.Ok(new { supported = true, enabled = StartupRegistration.IsEnabled() });
         });
         api.MapPost("/update/check", async (UpdateChecker updates, CancellationToken ct) => Results.Ok(await updates.CheckAsync(ct)));
+        api.MapGet("/update/state", (SelfUpdater updater) => Results.Ok(updater.State));
+        api.MapPost("/update/download", (UpdateChecker updates, SelfUpdater updater) => Results.Ok(updater.BeginDownload(updates.Current)));
+        api.MapPost("/update/cancel", (SelfUpdater updater) => Results.Ok(updater.Cancel()));
+        api.MapPost("/update/apply", (SelfUpdater updater) => updater.Apply() is { } err ? Error(err) : Results.Ok(updater.State));
+        api.MapPost("/update/rollback", (SelfUpdater updater) => updater.RollBack() is { } err ? Error(err) : Results.Ok(updater.State));
 
         // ---------------- Blocklist ----------------
         api.MapGet("/blocklist", (ModerationStore mod) => Results.Ok(mod.All()));

@@ -310,9 +310,47 @@
 
   // ---------- DASHBOARD ----------
   function updateBanner() {
-    const u = state.update;
-    if (!u || !u.available) return '';
-    return `<div class="notice ok"><strong>Crosstalk v${esc(u.latestVersion)} is available</strong> (you are on v${esc(u.currentVersion)}). <a href="${esc(u.url)}" target="_blank" rel="noopener">Open the release page</a>, download the new Crosstalk.exe and replace the old one. Your keys, settings and blocklist are kept: they are stored in your Windows profile, not next to the exe.</div>`;
+    const u = state.update, p = state.updater || {};
+    const keep = 'Your keys, settings and blocklist are kept: they live in your Windows profile, not next to the exe.';
+    const manual = `<a href="${esc(u && u.url || '#')}" target="_blank" rel="noopener">Open the release page</a>, download the new Crosstalk.exe and replace the old one.`;
+    let inner = null;
+    if (p.phase === 'Applying') inner = `<strong>Restarting Crosstalk…</strong> ${esc(p.message || '')} This page reconnects by itself in a few seconds.`;
+    else if (p.phase === 'Ready') inner = `<strong>Crosstalk v${esc(p.stagedVersion)} is downloaded and verified.</strong> Restarting takes a few seconds and stops the relay while it happens, so do it between streams. Windows may show its SmartScreen notice once for the new file. <div class="row" style="margin-top:8px"><button class="btn primary sm" id="updApply">Restart and update</button><button class="btn sm" id="updCancel">Not now</button></div>`;
+    else if (p.phase === 'Downloading' || p.phase === 'Verifying') inner = `<strong>${p.phase === 'Verifying' ? 'Checking the download…' : `Downloading Crosstalk v${esc(u && u.latestVersion || '')}…`}</strong> <div class="meter"><div style="width:${p.percent || 0}%"></div></div><div class="row" style="justify-content:space-between"><span class="small muted">${p.percent || 0}%</span><button class="btn sm" id="updCancel">Cancel</button></div>`;
+    else if (u && u.available) {
+      const can = p.supported && u.zipUrl && u.checksumUrl;
+      inner = `<strong>Crosstalk v${esc(u.latestVersion)} is available</strong> (you are on v${esc(u.currentVersion)}). ` +
+        (p.phase === 'Failed' && p.message ? `<div class="notice bad" style="margin:8px 0">${esc(p.message)}</div>` : '') +
+        (can ? `<div class="row" style="margin-top:8px"><button class="btn primary sm" id="updDownload">${p.phase === 'Failed' ? 'Try again' : 'Update now'}</button><a class="btn sm" href="${esc(u.url)}" target="_blank" rel="noopener">What changed</a></div><p class="small muted" style="margin:8px 0 0">Downloads the release, checks it against its published checksum, then asks before restarting. ${keep}</p>`
+             : `${manual} ${p.supported ? '' : esc(p.unsupportedReason || '')} ${keep}`);
+    }
+    else if (p.phase === 'Failed' && p.message) inner = `<strong>Update problem.</strong> ${esc(p.message)}`;
+    else if (p.justUpdatedFrom) inner = `<strong>Updated from v${esc(p.justUpdatedFrom)} to v${esc(state.version)}.</strong> ${p.canRollBack ? 'If something is off, Settings has a Roll back button.' : ''}`;
+    if (inner === null) return '';
+    const cls = p.phase === 'Failed' ? 'bad' : 'ok';
+    return `<div class="notice ${cls}" id="updBanner">${inner}</div>`;
+  }
+  let updPoll = null;
+  function wireUpdateBanner() {
+    const dl = $('#updDownload'); if (dl) dl.onclick = async () => { try { state.updater = await api('POST', '/update/download'); } catch (e) { toast(e.message, 'bad'); return; } render(); };
+    const cancel = $('#updCancel'); if (cancel) cancel.onclick = async () => { state.updater = await api('POST', '/update/cancel'); render(); };
+    const apply = $('#updApply'); if (apply) apply.onclick = async () => {
+      if (state.relay.running && !confirm('The relay is running. Restarting stops it for a few seconds. Update now?')) return;
+      try { state.updater = await api('POST', '/update/apply'); } catch (e) { toast(e.message, 'bad'); return; }
+      render(); waitForRestart();
+    };
+    const p = state.updater || {};
+    clearTimeout(updPoll);
+    if (p.phase === 'Downloading' || p.phase === 'Verifying') updPoll = setTimeout(async () => { try { state.updater = await api('GET', '/update/state'); } catch (e) { return; } render(); }, 700);
+  }
+  function waitForRestart() {
+    const was = state.version, started = Date.now();
+    const tick = async () => {
+      try { const s = await api('GET', '/status'); if (s.version !== was) { location.reload(); return; } } catch (e) { /* restarting */ }
+      if (Date.now() - started > 120000) { toast('Crosstalk did not come back on its own. Start Crosstalk.exe again by hand.', 'bad'); return; }
+      setTimeout(tick, 1500);
+    };
+    setTimeout(tick, 2500);
   }
   function renderDashboard() {
     const s = state.settings, q = state.quota, r = state.relay, c = state.credentials;
@@ -388,6 +426,7 @@
         <div class="row"><button class="btn primary" id="copyDiag">Copy diagnostics</button><button class="btn" id="openLogs">Open log folder</button><span class="muted small" id="diagRes"></span></div>
       </div>`;
 
+    wireUpdateBanner();
     $('#toggleRelay').onclick = async () => { await api('POST', r.running ? '/relay/stop' : '/relay/start'); await refresh(); };
     $('#shadow').onchange = async e => { await saveSettings({ shadowMode: e.target.checked }); toast(e.target.checked ? 'Shadow mode on: nothing will be posted' : 'Shadow mode OFF: messages will be posted', e.target.checked ? 'ok' : 'bad'); };
     $('#t2y').onchange = e => saveSettings({ relayTwitchToYouTube: e.target.checked });
@@ -596,6 +635,7 @@
     const s = state.settings, c = state.credentials;
     main.innerHTML = `
       <h1>Settings</h1>
+      ${updateBanner()}
       <p class="lead">Filtering keeps noise off the other platform and keeps YouTube quota for messages that matter.</p>
       <div class="grid-2">
         <div class="card">
@@ -678,8 +718,8 @@
         <div class="card">
           <h2>This computer</h2>
           <label class="check"><input type="checkbox" id="startWithWindows" ${state.startup.enabled ? 'checked' : ''} ${state.startup.supported ? '' : 'disabled'}><span>Start Crosstalk with Windows <small>${state.startup.supported ? 'Starts hidden in the tray at sign-in. Remove it any time from Task Manager > Startup apps.' : 'Available when running the published Crosstalk.exe.'}</small></span></label>
-          <label class="check"><input type="checkbox" id="checkUpdates" ${s.checkForUpdates ? 'checked' : ''}><span>Check for updates <small>Asks GitHub for the newest release every few hours. Nothing is downloaded automatically.</small></span></label>
-          <p class="small muted">Running v${esc(state.version)}${state.update.checkedAt ? ` · last checked ${new Date(state.update.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${state.update.error ? ' (' + esc(state.update.error) + ')' : state.update.latestVersion ? ' · newest release v' + esc(state.update.latestVersion) : ''}` : ''} <button class="btn sm" id="checkNow">Check now</button></p>
+          <label class="check"><input type="checkbox" id="checkUpdates" ${s.checkForUpdates ? 'checked' : ''}><span>Check for updates <small>Asks GitHub for the newest release every few hours. Nothing is downloaded until you click Update.</small></span></label>
+          <p class="small muted">Running v${esc(state.version)}${state.update.checkedAt ? ` · last checked ${new Date(state.update.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${state.update.error ? ' (' + esc(state.update.error) + ')' : state.update.latestVersion ? ' · newest release v' + esc(state.update.latestVersion) : ''}` : ''} <button class="btn sm" id="checkNow">Check now</button>${state.updater && state.updater.canRollBack ? ` <button class="btn sm" id="rollBack" title="Puts the previous Crosstalk.exe back and restarts">Roll back to v${esc(state.updater.previousVersion || 'previous')}</button>` : ''}</p>
           <p class="small muted">Crosstalk lives in the notification area while it runs. Closing the browser tab does not stop it; use the tray icon's Exit.</p>
         </div>
         <div class="card">
@@ -732,6 +772,12 @@
       try { state.update = await api('POST', '/update/check'); toast(state.update.available ? `v${state.update.latestVersion} is available` : state.update.error ? state.update.error : 'You have the newest version', state.update.available ? 'ok' : ''); }
       catch (err) { toast(err.message, 'bad'); }
       render();
+    };
+    wireUpdateBanner();
+    const rb = $('#rollBack'); if (rb) rb.onclick = async () => {
+      if (!confirm(`Go back to Crosstalk v${state.updater.previousVersion || 'previous'}? Crosstalk restarts and the relay stops for a few seconds.`)) return;
+      try { state.updater = await api('POST', '/update/rollback'); } catch (e) { toast(e.message, 'bad'); return; }
+      render(); waitForRestart();
     };
     const renderBlocklist = async () => {
       const list = await api('GET', '/blocklist');

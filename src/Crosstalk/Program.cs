@@ -77,6 +77,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<StreamWatcher>());
 builder.Services.AddSingleton<DiscordAlerts>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DiscordAlerts>());
 builder.Services.AddSingleton<UpdateChecker>();
+builder.Services.AddSingleton<SelfUpdater>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<UpdateChecker>());
 
 var app = builder.Build();

@@ -1,6 +1,7 @@
 # Tag a commit `vX.Y.Z` and push the tag: this builds the single-file exe, runs the tests,
-# and attaches Crosstalk-vX.Y.Z-win-x64.zip to a GitHub Release. The app's update
-# notice reads the latest release through the public GitHub API.
+# and attaches Crosstalk-vX.Y.Z-win-x64.zip plus its .sha256 to a GitHub Release. The app
+# reads the latest release through the public GitHub API and, on request, downloads the zip,
+# checks it against the .sha256 and swaps itself. The checksum asset is required for that.
 name: Release
 
 on:
@@ -40,9 +41,18 @@ jobs:
           Copy-Item README.md dist/publish
           Compress-Archive -Path dist/publish/* -DestinationPath "dist/Crosstalk-v${{ steps.v.outputs.version }}-win-x64.zip"
 
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $zip = "Crosstalk-v${{ steps.v.outputs.version }}-win-x64.zip"
+          $hash = (Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("dist/$zip.sha256", "$hash  $zip`n", [Text.Encoding]::ASCII)
+
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Crosstalk v${{ steps.v.outputs.version }}
           generate_release_notes: true
-          files: dist/Crosstalk-v${{ steps.v.outputs.version }}-win-x64.zip
+          files: |
+            dist/Crosstalk-v${{ steps.v.outputs.version }}-win-x64.zip
+            dist/Crosstalk-v${{ steps.v.outputs.version }}-win-x64.zip.sha256
