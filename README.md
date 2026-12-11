@@ -34,7 +34,8 @@ Feature-complete for a first round of real-stream testing. Working today:
   roughly ten seconds; Crosstalk resumes with the last page token, pausing a few seconds first when
   chat is quiet to save quota, and follows the live chat selected on the dashboard).
 - Relay pipeline: echo suppression, noise filtering, direction toggles, YouTube quota budget with
-  conserve/exhausted modes, shadow mode (log only), formatted sends to both platforms.
+  conserve/exhausted modes, an optional posting budget (group Twitch chat into one YouTube post,
+  cap posts per hour), shadow mode (log only), formatted sends to both platforms.
 - Dashboard with live activity log, quota meter, live chat selection, and a test injector that
   pushes fake messages through the real pipeline.
 - OBS overlay page (transparent browser source) with avatars, badges, Twitch emotes, three themes,
@@ -146,7 +147,11 @@ Settings page explains how to ask Google for more. Crosstalk:
 - never spends below a configurable **reserve** (default 500) so reads keep working;
 - switches to **conserve** mode below a threshold (default 2,000) and relays only messages that
   mention the streamer;
-- filters commands, emote-only lines, known bots and duplicates before they cost anything.
+- filters commands, emote-only lines, known bots and duplicates before they cost anything;
+- can **group** the Twitch chat of the last few seconds into one YouTube post and **cap** posts
+  per hour (both off by default, in Settings under the quota budget). The streamer's own lines,
+  mod messages and mentions go first in a shared post; events and dock posts are never held back.
+  For a 10-hour stream on the free quota, a cap of about 40 posts an hour is the realistic setting.
 
 Streamers who need more can request a quota increase from Google on their own project.
 

@@ -196,6 +196,8 @@ public static class ApiEndpoints
                 s.QuotaLimit = incoming.QuotaLimit;
                 s.QuotaReserve = incoming.QuotaReserve;
                 s.ConserveBelow = incoming.ConserveBelow;
+                s.MaxPostsPerHour = incoming.MaxPostsPerHour;
+                s.BatchWindowSeconds = incoming.BatchWindowSeconds;
                 s.CheckForUpdates = incoming.CheckForUpdates;
                 s.AnnounceEvents = incoming.AnnounceEvents;
                 s.EventFormat = incoming.EventFormat;

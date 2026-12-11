@@ -31,6 +31,8 @@ public sealed class RelayEngine : BackgroundService
     readonly ILogger<RelayEngine> _logger;
     readonly MessageFilter _filter = new();
     readonly EchoSuppressor _echo = new();
+    readonly PostBudget _budget = new();
+    readonly List<PostBudget.Pending> _pending = new();
     readonly object _stateLock = new();
 
     CancellationTokenSource? _runCts;
@@ -63,13 +65,14 @@ public sealed class RelayEngine : BackgroundService
     public SessionStats.Summary CurrentSession => _stats.Snapshot(_quota.Current().Used);
 
     public sealed record State(bool Running, DateTimeOffset? StartedAt, int Relayed, int Dropped, int Shadowed, bool SourcesImplemented,
-        SourceStatus Twitch, SourceStatus YouTube, SourceStatus TwitchModeration, int Blocked);
+        SourceStatus Twitch, SourceStatus YouTube, SourceStatus TwitchModeration, int Blocked, int PostsLastHour, int Queued);
 
     public State GetState()
     {
         lock (_stateLock)
             return new State(_runCts is not null, _startedAt, _relayed, _dropped, _shadowed, SourcesImplemented: true,
-                _twitchSource.Status, _youtubeSource.Status, _twitchModeration.Status, _moderation.All().Count);
+                _twitchSource.Status, _youtubeSource.Status, _twitchModeration.Status, _moderation.All().Count,
+                _budget.PostsLastHour(DateTimeOffset.UtcNow), _pending.Count);
     }
 
     public void StartRelay()
@@ -89,7 +92,8 @@ public sealed class RelayEngine : BackgroundService
         _runTask = Task.WhenAll(
             RunSourceAsync(_twitchSource, token),
             RunSourceAsync(_youtubeSource, token),
-            RunGuardedAsync("Twitch moderation", () => _twitchModeration.RunAsync(token)));
+            RunGuardedAsync("Twitch moderation", () => _twitchModeration.RunAsync(token)),
+            RunGuardedAsync("YouTube post batcher", () => FlushLoopAsync(token)));
     }
 
     public async Task StopRelayAsync()
@@ -185,7 +189,45 @@ public sealed class RelayEngine : BackgroundService
         if (target == Platform.YouTube && !settings.RelayTwitchToYouTube) return Drop(msg, "Twitch -> YouTube is off");
         if (target == Platform.Twitch && !settings.RelayYouTubeToTwitch) return Drop(msg, "YouTube -> Twitch is off");
 
-        return await DeliverAsync(msg, target, FormatLine(settings, msg), priority: false, settings, creds, ct);
+        var line = FormatLine(settings, msg);
+        if (target == Platform.YouTube && settings.BatchWindowSeconds > 0)
+        {
+            lock (_stateLock) _pending.Add(new PostBudget.Pending(msg, line, MessageFilter.MentionsStreamer(msg, streamerName)));
+            return "queued for the next YouTube post";
+        }
+        if (target == Platform.YouTube && settings.MaxPostsPerHour > 0 && !_budget.TryTake(settings.MaxPostsPerHour, DateTimeOffset.UtcNow))
+            return Drop(msg, $"posting budget: over {settings.MaxPostsPerHour} posts an hour");
+        return await DeliverAsync(msg, target, line, priority: false, settings, creds, ct);
+    }
+
+    /// <summary>Every batch window, packs the queued Twitch messages into as few YouTube posts as fit and sends what the hourly cap allows.</summary>
+    async Task FlushLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var settings = _settings.Get();
+            var window = settings.BatchWindowSeconds > 0 ? settings.BatchWindowSeconds : 2;
+            try { await Task.Delay(TimeSpan.FromSeconds(window), ct); } catch (OperationCanceledException) { break; }
+            List<PostBudget.Pending> items;
+            lock (_stateLock) { if (_pending.Count == 0) continue; items = new List<PostBudget.Pending>(_pending); _pending.Clear(); }
+            settings = _settings.Get();
+            var creds = _store.Get();
+            foreach (var batch in PostBudget.BuildBatches(items, "Twitch", settings.MaxMessageLength))
+            {
+                if (settings.MaxPostsPerHour > 0 && !_budget.TryTake(settings.MaxPostsPerHour, DateTimeOffset.UtcNow))
+                {
+                    foreach (var m in batch.Included) Drop(m, $"posting budget: over {settings.MaxPostsPerHour} posts an hour");
+                    continue;
+                }
+                var first = batch.Included[0];
+                var label = batch.Included.Count == 1 ? first.AuthorName : $"{batch.Included.Count} Twitch chatters";
+                var result = await DeliverAsync(first, Platform.YouTube, batch.Text, priority: false, settings, creds, ct, count: batch.Included.Count, authorLabel: label);
+                // The whole post stands or falls together: book the other members the same way as the first.
+                if (result.StartsWith("dropped: ", StringComparison.Ordinal)) foreach (var m in batch.Included.Skip(1)) Drop(m, result[9..]);
+                else if (result.StartsWith("failed: ", StringComparison.Ordinal)) foreach (var m in batch.Included.Skip(1)) Fail(m, Platform.YouTube, result[8..]);
+            }
+        }
+        lock (_stateLock) _pending.Clear();
     }
 
     /// <summary>
@@ -209,7 +251,7 @@ public sealed class RelayEngine : BackgroundService
     }
 
     /// <summary>Quota check, shadow mode, send, bookkeeping. Priority lines ignore conserve mode (events, the streamer's own posts).</summary>
-    async Task<string> DeliverAsync(ChatMessage msg, Platform target, string line, bool priority, RelaySettings settings, CredentialSet creds, CancellationToken ct)
+    async Task<string> DeliverAsync(ChatMessage msg, Platform target, string line, bool priority, RelaySettings settings, CredentialSet creds, CancellationToken ct, int count = 1, string? authorLabel = null)
     {
         var streamerName = creds.Twitch.AccountName ?? creds.YouTube.AccountName;
         if (target == Platform.YouTube)
@@ -228,9 +270,9 @@ public sealed class RelayEngine : BackgroundService
 
         if (settings.ShadowMode)
         {
-            lock (_stateLock) _shadowed++;
-            _stats.ShadowedOne();
-            _log.Add("shadow", target.ToString(), msg.AuthorName, line, "would have been sent");
+            lock (_stateLock) _shadowed += count;
+            for (var i = 0; i < count; i++) _stats.ShadowedOne();
+            _log.Add("shadow", target.ToString(), authorLabel ?? msg.AuthorName, line, "would have been sent");
             return "shadow";
         }
 
@@ -248,9 +290,9 @@ public sealed class RelayEngine : BackgroundService
                 var result = await _twitch.SendChatMessageAsync(sender, creds.Twitch.AccountId!, line, ct);
                 if (!result.Sent) return Fail(msg, target, result.DropReason ?? "Twitch dropped the message");
             }
-            lock (_stateLock) _relayed++;
-            _stats.Relayed(target);
-            _log.Add("sent", target.ToString(), msg.AuthorName, line);
+            lock (_stateLock) _relayed += count;
+            for (var i = 0; i < count; i++) _stats.Relayed(target);
+            _log.Add("sent", target.ToString(), authorLabel ?? msg.AuthorName, line, count > 1 ? $"{count} messages in one post" : null);
             return "sent";
         }
         catch (Exception ex) when (ex is TwitchAuthException or YouTubeAuthException or YouTubeApiException or HttpRequestException)

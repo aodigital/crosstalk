@@ -58,6 +58,11 @@ public sealed class RelaySettings
     /// <summary>When remaining units fall below this, only relay messages that mention the streamer.</summary>
     public int ConserveBelow { get; set; } = 2_000;
 
+    /// <summary>Most Twitch -> YouTube chat posts per hour, averaged (short bursts allowed). 0 = no cap. Events and the streamer's own lines are not counted.</summary>
+    public int MaxPostsPerHour { get; set; } = 0;
+    /// <summary>Group the Twitch chat of the last N seconds into one YouTube post. 0 = post each message on its own.</summary>
+    public int BatchWindowSeconds { get; set; } = 0;
+
     /// <summary>The YouTube live chat currently being relayed. Set from the dashboard each stream.</summary>
     public string? YouTubeLiveChatId { get; set; }
     public string? YouTubeVideoId { get; set; }
@@ -87,6 +92,8 @@ public sealed class RelaySettings
         QuotaReserve = Math.Clamp(QuotaReserve, 0, QuotaLimit);
         ConserveBelow = Math.Clamp(ConserveBelow, QuotaReserve, QuotaLimit);
         DuplicateWindowSeconds = Math.Clamp(DuplicateWindowSeconds, 0, 600);
+        MaxPostsPerHour = Math.Clamp(MaxPostsPerHour, 0, 2_000);
+        BatchWindowSeconds = Math.Clamp(BatchWindowSeconds, 0, 60);
         IgnoredAuthors = IgnoredAuthors.Select(a => a.Trim().ToLowerInvariant()).Where(a => a.Length > 0).Distinct().ToArray();
     }
 }
